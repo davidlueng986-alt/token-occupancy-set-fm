@@ -1,0 +1,22 @@
+{
+  "title": "Beyond Rank-1 and Truncation: Short-Step Token-Occupancy De-Quantization and Cross-Domain Calibration for Autoregressive Set Foundation Models",
+  "upload_type": "software",
+  "description": "Code, verified experimental summaries, publication figures, and arXiv-ready LaTeX source for Short-Step Token-Occupancy De-Quantization and Control-Set FiLM Cross-Domain Calibration for Autoregressive Set Foundation Models.",
+  "creators": [
+    {
+      "name": "Anonymous Authors",
+      "affiliation": "Anonymous Institution"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "Autoregressive Set Foundation Models",
+    "Token-Occupancy De-Quantization",
+    "Rank-Shadowing",
+    "Control-Set FiLM",
+    "Single-Cell Perturbation Prediction",
+    "CellGemma",
+    "Multi-Label Classification",
+    "Plackett-Luce"
+  ]
+}
