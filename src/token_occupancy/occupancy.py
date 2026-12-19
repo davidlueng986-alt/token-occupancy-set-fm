@@ -247,13 +247,19 @@ def extract_unsigned_occupancy(
     stop_token_ids: list[int],
     separator_token_id: int | None = None,
     max_m: int = 32,
+    constrained_vocab: bool = True,
 ) -> UnsignedOccupancyResult:
-    """Short-step Token-Occupancy extraction for unsigned ranked sets and NLP multi-label sets."""
+    """Short-step Token-Occupancy extraction for unsigned ranked sets and NLP multi-label sets.
+
+    When ``constrained_vocab=True`` (default, matching Eq. (5) and Proposition 2), next-token
+    probabilities are normalized strictly over ``V U {EOS}`` rather than the full LLM vocabulary.
+    """
     import time
 
     t0 = time.perf_counter()
     device = input_ids.device
     V = item_token_ids.shape[0]
+    stop_ids_t = torch.tensor(stop_token_ids, dtype=torch.long, device=device)
     out = model(input_ids=input_ids, use_cache=True, logits_to_keep=1)
     kv = out.past_key_values
     logits = out.logits[0, -1].float()
@@ -266,10 +272,17 @@ def extract_unsigned_occupancy(
     emitted_set: set[int] = set()
 
     for step in range(max_m):
-        pf = torch.softmax(logits, dim=-1)
-        step_logits[step] = logits[item_token_ids].cpu().numpy()
-        step_probs[step] = pf[item_token_ids].cpu().numpy()
-        stop_probs[step] = float(sum(pf[sid].item() for sid in stop_token_ids))
+        lbl_lg = logits[item_token_ids]
+        step_logits[step] = lbl_lg.cpu().numpy()
+        if constrained_vocab and len(stop_token_ids) > 0:
+            eos_lg = torch.logsumexp(logits[stop_ids_t], dim=0, keepdim=True)
+            comb = torch.softmax(torch.cat([lbl_lg, eos_lg], dim=0), dim=0)
+            step_probs[step] = comb[:V].cpu().numpy()
+            stop_probs[step] = float(comb[V].item())
+        else:
+            pf = torch.softmax(logits, dim=-1)
+            step_probs[step] = pf[item_token_ids].cpu().numpy()
+            stop_probs[step] = float(sum(pf[sid].item() for sid in stop_token_ids))
 
         cand = step_probs[step].copy()
         for ei in emitted_set:
@@ -279,10 +292,37 @@ def extract_unsigned_occupancy(
         emitted.append(best)
 
         if step + 1 < max_m:
-            nxt_ids = [int(item_token_ids[best].item())]
-            if separator_token_id is not None:
-                nxt_ids.append(separator_token_id)
-            out_nxt = model(input_ids=torch.tensor([nxt_ids], device=device), past_key_values=kv, use_cache=True, logits_to_keep=1)
+            if separator_token_id is not None and constrained_vocab and len(stop_token_ids) > 0:
+                out_tok = model(
+                    input_ids=torch.tensor([[int(item_token_ids[best].item())]], device=device),
+                    past_key_values=kv,
+                    use_cache=True,
+                    logits_to_keep=1,
+                )
+                kv = out_tok.past_key_values
+                lg_sep = out_tok.logits[0, -1].float()
+                del out_tok
+                p_sep = torch.softmax(
+                    torch.stack([torch.logsumexp(lg_sep[stop_ids_t], dim=0), lg_sep[separator_token_id]]),
+                    dim=0,
+                )
+                stop_probs[step] = float(p_sep[0].item())
+                out_nxt = model(
+                    input_ids=torch.tensor([[separator_token_id]], device=device),
+                    past_key_values=kv,
+                    use_cache=True,
+                    logits_to_keep=1,
+                )
+            else:
+                nxt_ids = [int(item_token_ids[best].item())]
+                if separator_token_id is not None:
+                    nxt_ids.append(separator_token_id)
+                out_nxt = model(
+                    input_ids=torch.tensor([nxt_ids], device=device),
+                    past_key_values=kv,
+                    use_cache=True,
+                    logits_to_keep=1,
+                )
             kv = out_nxt.past_key_values
             logits = out_nxt.logits[0, -1].float()
             del out_nxt
@@ -295,3 +335,88 @@ def extract_unsigned_occupancy(
         emitted_items=emitted,
         elapsed_s=time.perf_counter() - t0,
     )
+
+
+@torch.no_grad()
+def extract_importance_sampled_survival_occupancy(
+    model,
+    input_ids: torch.Tensor,
+    item_token_ids: torch.Tensor,
+    stop_token_ids: list[int],
+    separator_token_id: int | None = None,
+    max_m: int = 8,
+    gamma: float = 0.95,
+    num_rollouts: int = 4,
+    seed: int = 42,
+) -> np.ndarray:
+    """Exact Importance-Sampled Survival-Weighted Occupancy (Proposition 2, H ~ q).
+
+    Samples ``num_rollouts`` non-EOS prefix trajectories from the conditional proposal
+    ``q(y_j | h_j) = p_j(y_j | h_j) / (1 - p_stop(h_j))`` over unemitted items in ``V``
+    and averages ``sum_{t=0}^{m-1} gamma^t S_t(H) p_t(v | H)``, which is an exact unbiased
+    importance-weighted estimator of expected pre-termination occupancy at ``gamma = 1.0``.
+    """
+    device = input_ids.device
+    V = item_token_ids.shape[0]
+    stop_ids_t = torch.tensor(stop_token_ids, dtype=torch.long, device=device)
+    rng = np.random.default_rng(seed)
+    occ = np.zeros(V, dtype=np.float32)
+
+    for _ in range(num_rollouts):
+        out = model(input_ids=input_ids, use_cache=True, logits_to_keep=1)
+        kv = out.past_key_values
+        logits = out.logits[0, -1].float()
+        del out
+        emitted: set[int] = set()
+        surv_t = 1.0
+
+        for step in range(max_m):
+            lbl_lg = logits[item_token_ids]
+            eos_lg = torch.logsumexp(logits[stop_ids_t], dim=0, keepdim=True)
+            comb = torch.softmax(torch.cat([lbl_lg, eos_lg], dim=0), dim=0)
+            pr_v = comb[:V].cpu().numpy()
+            occ += ((gamma ** step) * surv_t / num_rollouts) * pr_v
+
+            q_v = pr_v.copy()
+            for e in emitted:
+                q_v[e] = 0.0
+            qs = float(q_v.sum())
+            if qs <= 1e-12:
+                break
+            q_v /= qs
+            chosen = int(rng.choice(V, p=q_v))
+            emitted.add(chosen)
+
+            if step + 1 < max_m:
+                out_tok = model(
+                    input_ids=torch.tensor([[int(item_token_ids[chosen].item())]], device=device),
+                    past_key_values=kv,
+                    use_cache=True,
+                    logits_to_keep=1,
+                )
+                kv = out_tok.past_key_values
+                if separator_token_id is not None:
+                    lg_sep = out_tok.logits[0, -1].float()
+                    p_sep = torch.softmax(
+                        torch.stack([torch.logsumexp(lg_sep[stop_ids_t], dim=0), lg_sep[separator_token_id]]),
+                        dim=0,
+                    )
+                    surv_t *= qs * float(1.0 - p_sep[0].item())
+                    del out_tok
+                    out_nxt = model(
+                        input_ids=torch.tensor([[separator_token_id]], device=device),
+                        past_key_values=kv,
+                        use_cache=True,
+                        logits_to_keep=1,
+                    )
+                    kv = out_nxt.past_key_values
+                    logits = out_nxt.logits[0, -1].float()
+                    del out_nxt
+                else:
+                    surv_t *= qs
+                    logits = out_tok.logits[0, -1].float()
+                    del out_tok
+        del kv
+
+    return occ
+

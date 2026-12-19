@@ -67,15 +67,39 @@ def build_occupancy_features(
     return np.nan_to_num(np.stack(feats, axis=-1), nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32)
 
 
+def project_nonnegative(raw_residual: np.ndarray, base_expr: np.ndarray) -> np.ndarray:
+    """Smooth C^1 non-negativity projection guaranteeing base_expr + pred_res >= 0 identically."""
+    b_safe = np.maximum(np.asarray(base_expr, dtype=np.float32), 0.0) + 1e-6
+    r = np.asarray(raw_residual, dtype=np.float32)
+    neg = b_safe * (np.exp(np.clip(r / b_safe, -20.0, 0.0)) - 1.0)
+    return np.where(r >= 0.0, r, neg).astype(np.float32)
+
+
 def prior_scale_norm(
     raw_residual: np.ndarray,
     prior_delta: np.ndarray,
     kappa: float = 0.35,
+    ctrl_expr: np.ndarray | None = None,
+    base_expr: np.ndarray | None = None,
+    zero_prior_ratio: float = 0.15,
 ) -> np.ndarray:
-    """Dimensionless Prior-Scale Amplitude Normalization (ScaleNorm) for cross-modality OOD calibration."""
-    target_std = kappa * np.std(prior_delta, axis=-1, keepdims=True)
+    """Dimensionless Prior-Scale Amplitude Normalization (ScaleNorm) with zero-prior fallback.
+
+    When base_expr is provided, applies ScaleNorm BEFORE smooth non-negativity projection
+    so base_expr + pred_res >= 0 holds mathematically identically for any scaling factor.
+    """
+    prior_std = np.std(prior_delta, axis=-1, keepdims=True)
+    if ctrl_expr is not None:
+        fallback_std = zero_prior_ratio * np.std(ctrl_expr, axis=-1, keepdims=True)
+        scale_ref = np.where(prior_std > 1e-6, prior_std, fallback_std)
+    else:
+        scale_ref = prior_std
+    target_std = kappa * scale_ref
     pred_std = np.std(raw_residual, axis=-1, keepdims=True) + 1e-8
-    return raw_residual * (target_std / pred_std)
+    scaled = raw_residual * (target_std / pred_std)
+    if base_expr is not None:
+        return project_nonnegative(scaled, base_expr)
+    return scaled
 
 
 class ControlSetFiLMReadout(nn.Module):
@@ -94,7 +118,7 @@ class ControlSetFiLMReadout(nn.Module):
             self.film2 = nn.Sequential(nn.Linear(assay_dim, hidden * 2), nn.SiLU(), nn.Linear(hidden * 2, hidden * 2))
             self.scale_head = nn.Sequential(nn.Linear(assay_dim, 32), nn.SiLU(), nn.Linear(32, 1))
 
-    def forward(self, x: torch.Tensor, base_expr: torch.Tensor, assay_ctx: torch.Tensor) -> torch.Tensor:
+    def raw_logits(self, x: torch.Tensor, assay_ctx: torch.Tensor) -> torch.Tensor:
         z = self.in_norm(x)
         h = self.fc1(z)
         if self.use_film:
@@ -103,12 +127,15 @@ class ControlSetFiLMReadout(nn.Module):
             h2 = self.fc2(h)
             g2, b2 = self.film2(assay_ctx).chunk(2, dim=-1)
             h = h + F.silu(h2 * (1.0 + 0.3 * torch.tanh(g2)).unsqueeze(1) + b2.unsqueeze(1))
-            raw = self.out(h).squeeze(-1) * F.softplus(self.scale_head(assay_ctx) + 0.5)
-        else:
-            h = F.silu(h)
-            h = h + F.silu(self.fc2(h))
-            raw = self.out(h).squeeze(-1)
+            return self.out(h).squeeze(-1) * F.softplus(self.scale_head(assay_ctx) + 0.5)
+        h = F.silu(h)
+        h = h + F.silu(self.fc2(h))
+        return self.out(h).squeeze(-1)
 
+    def forward(self, x: torch.Tensor, base_expr: torch.Tensor, assay_ctx: torch.Tensor, project: bool = True) -> torch.Tensor:
+        raw = self.raw_logits(x, assay_ctx)
+        if not project:
+            return raw
         # Smooth non-negativity constraint: base_expr + residual >= 0
         b_safe = base_expr + 1e-6
         neg_delta = b_safe * (torch.exp((raw / b_safe).clamp(min=-20.0, max=0.0)) - 1.0)

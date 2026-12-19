@@ -6,126 +6,122 @@
 \icmltitle{Beyond Rank-1 and Truncation: Short-Step Token-Occupancy De-Quantization and Cross-Domain Calibration for Autoregressive Set Foundation Models}
 
 \begin{abstract}
-Autoregressive Set Foundation Models (ASFMs)---causal language models that emit high-cardinality continuous or discrete sets as ordered token sequences, exemplified by single-cell perturbation models such as \textsc{CellGemma} and \textsc{C2S-Scale} as well as multi-label NLP generators---suffer from three structural inference failures: (i) \emph{Step-1 Rank-Shadowing} and branch saturation, where one-step logit readouts collapse when upstream items mask tail responses; (ii) \emph{Finite-Horizon Truncation and Wrong-Sign Drift}, where autoregressive sampling over $K \ll V$ steps leaves $>95\%$ of a $V \approx 20{,}000$ vocabulary unvisited while emitting $28\text{--}51\%$ wrong-sign tokens at high latency; and (iii) \emph{Per-Domain Readout Lock-In}, where dataset-specific decoder MLPs cannot generalize zero-shot across unseen assays or modalities.
-We introduce an architecture-agnostic two-module inference framework.
-First, \textbf{Short-Step Token-Occupancy De-Quantization} accumulates exact \texttt{float32} next-token conditional probabilities over all $V$ items along a short $m \le 32$ rollout via exact KV-cache branching (dual-branch $+/-$ for signed sets; survival-weighted for variable-cardinality sets), paired with Bayesian $\operatorname{Beta}(\varepsilon,\varepsilon)$ pseudocount shrinkage and predictable Doob-compensator rollouts with provable variance reduction on the high-cardinality tail ($m \ll V$).
-Second, \textbf{Control-Set FiLM Calibration} replaces per-dataset decoders with a universal gene-agnostic readout modulated solely by unlabeled target control statistics $\mathbf{c}_{\text{assay}} \in \mathbb{R}^{12}$ and dimensionless prior-scale amplitude normalization (\texttt{ScaleNorm}).
-Across $215$ real \textsc{CellGemma-E4B} perturbation conditions spanning three cell lines (K562, HepG2, Jurkat) and two modalities (CRISPRa/CRISPRi), short-step occupancy outperforms Step-1 logits on \textbf{210/215 (97.7\%)} conditions (18/18 paired Wilcoxon tests significant, $p_{\text{BH}}$ down to $3.22 \times 10^{-15}$, including pure logit-space \texttt{LogitDiff}) and outperforms single-draw 2,048-token official decoding on matched HepG2 ($N{=}10$) and Jurkat ($N{=}5$) subsets at \textbf{5.2$\times$--5.7$\times$ single-draw speedup} ($\sim$52$\times$--91$\times$ faster than $M{=}10\text{--}16$ official draws).
-In true three-assay Leave-One-Assay-Out evaluation under a single fixed zero-shot protocol (\texttt{+ScaleNorm}), our universal readout beats \texttt{Prior Only} and \texttt{LOAO No-FiLM} on all three unseen cell lines (paired Wilcoxon $p = 6.25 \times 10^{-7}$ across $N{=}169$ conditions) and matches or surpasses single-assay in-domain 4-fold CV oracles on genome-wide $P_\Delta$ on two of three cell lines (within $0.0035$ on the third), while remaining effective even in strictly non-transductive single-sample inference.
-Across other model families, Module~1 achieves $7.1\times$ higher Spearman $\rho$ at $5.4\times$ speedup on \textsc{C2S-Scale-Gemma-2-2B} and $+37\%$ NDCG@5 on \textsc{Qwen2.5-1.5B} EUR-LEX ($N{=}15$ pilot).
-Finally, we report a negative result showing that gradient-based test-time adaptation on unlabeled control sequences fails to improve OOD perturbation accuracy despite halving language-modeling loss, underscoring why forward-only calibration is preferable.
+Autoregressive Set Foundation Models (ASFMs)---causal language models emitting high-cardinality sets as ordered token sequences, such as single-cell perturbation models (\textsc{CellGemma}, \textsc{C2S-Scale}) and multi-label NLP generators (\textsc{Qwen2.5})---suffer three structural inference failures: (i) \emph{Step-1 Rank-Shadowing} and sign-branch saturation; (ii) \emph{Finite-Horizon Truncation and Structural Wrong-Sign Drift}, leaving $>95\%$ of $V \approx 20{,}000$ items unvisited while emitting $27\text{--}51\%$ wrong signs even under deterministic greedy ($T{=}0$) or multi-draw ($M{=}4$) decoding; and (iii) \emph{Per-Domain Readout Lock-In} from per-assay decoder MLPs.
+We propose an architecture-agnostic two-module framework.
+\textbf{Module~1 (Short-Step Token-Occupancy De-Quantization)} integrates exact \texttt{float32} full-vocabulary conditional probabilities over a short $m \le 32$ KV-cropped rollout (dual-branch $+/-$ or unbiased importance-weighted survival occupancy), paired with $\operatorname{Beta}(\varepsilon,\varepsilon)$ shrinkage and predictable Doob-compensator rollouts ($2.22\times$ empirical variance reduction on \textsc{CellGemma-E4B}).
+\textbf{Module~2 (Universal Residual Readout)} replaces per-dataset decoders with a gene-agnostic readout using pre-projection Prior-Scale Normalization (\texttt{ScaleNorm}, strictly preserving $b_v+\hat{\Delta}_{\text{res},v}\ge 0$ even at $\Delta_{\text{prior}}\equiv 0$) and optional Control-Set FiLM from unlabeled controls.
+Across $215$ \textsc{CellGemma-E4B} conditions, Module~1 beats Step-1 on \textbf{210/215 (97.7\%)} (18/18 tests sig.) and outperforms Official $M{=}4$, Greedy ($T{=}0$), and 256-token decoding at \textbf{22.1$\times$ speedup over $M{=}4$} (two-sided $p{=}3.91\times 10^{-3}$).
+In 3-assay LOAO ($N{=}169$), Module~2 beats Prior, Control-PCA Ridge, and $m{=}1$ on 3/3 unseen cell lines ($p \le 1.28\times 10^{-17}$), with FiLM adding significant single-sample gains without PMI ($140/169$, $p{=}4.92\times 10^{-16}$).
+Module~1 transfers zero-shot to \textsc{C2S-Scale} ($N{=}100$, $100/100$ wins, $13.8\times$ faster than $M{=}4$) and \textsc{Qwen2.5-3B} XMLC ($N{=}500$), while a controlled negative result ($N{=}20$) shows both input-side TTA and output-side \textsc{Tent} fail on OOD sets.
 \end{abstract}
 
 \section{Introduction}
 \label{sec:intro}
 
-A rapidly growing class of foundation models solves continuous and high-cardinality set prediction by serializing sets into ordered discrete token sequences and training standard causal Transformers via next-token prediction.
-We refer to this family as \textbf{Autoregressive Set Foundation Models (ASFMs)}.
-Prominent examples include single-cell perturbation models such as \textsc{CellGemma} \citep{cellgemma2026}, which encodes gene-expression residuals as signed rank-ordered gene lists (\texttt{+GENE1 -GENE2 \dots}) over $V \approx 20{,}000$ dedicated gene tokens; unsigned cell-sentence foundation models such as \textsc{C2S-Scale} \citep{rizvi2025c2s}; and instruction-tuned LLMs performing extreme multi-label text classification (XMLC) such as \textsc{Qwen2.5} \citep{qwen2025qwen25}.
-
-Despite strong generative pretraining, extracting calibrated continuous vectors or complete vocabulary rankings from an ASFM at inference time remains fundamentally flawed (Figure~\ref{fig:overview}):
-\begin{enumerate}[leftmargin=*,itemsep=2pt,topsep=2pt]
-    \item \textbf{Single-step logit extraction ($m{=}1$)}, popularized for listwise reranking by \textsc{FIRST} \citep{reddy2024first}, queries only the first decoding step's vocabulary logits. We show theoretically and empirically that Step-1 extraction suffers from \emph{Rank-Shadowing}---upstream items conditionally suppress downstream cascade targets until emitted---and, in signed-token ASFMs such as \textsc{CellGemma}, suffers step-0 sign-branch saturation ($p_0(+ \mid x) \approx 1.00$), collapsing negative-branch probabilities to zero.
-    \item \textbf{Autoregressive discrete sampling ($K \ll V$ tokens)}, the default inference protocol in \textsc{CellGemma} (up to $2{,}048$ tokens $\times M{=}10\text{--}16$ rollouts) and \textsc{C2S-Scale}, quantizes continuous distributions into sparse discrete rank indicators. Because $K \ll V$, $>95\%$ of vocabulary items remain unvisited, while long trajectories exhibit \emph{Wrong-Sign Drift}: on real \textsc{CellGemma-E4B} rollouts, $28.4\%\text{--}50.9\%$ of emitted gene signs contradict the true residual direction, at $191\text{--}209$\,s per single draw on a T4 GPU.
-    \item \textbf{Per-assay readout lock-in}: to convert discrete gene ranks into continuous expression deltas, \textsc{CellGemma} fits a separate per-dataset \texttt{ExpressionDecoder} MLP. Such decoders cannot operate zero-shot on an unseen cell line, platform, or perturbation modality (e.g., CRISPRi $\to$ CRISPRa).
-\end{enumerate}
-
 \begin{figure*}[t]
     \centering
-    \includegraphics[width=0.98\textwidth]{../figures/fig1_method_and_failure_modes.pdf}
-    \caption{\textbf{ASFM inference failure modes and our architecture-agnostic two-module framework.} Top: Existing ASFM inference fails via Step-1 Rank-Shadowing, finite-horizon truncation with wrong-sign drift, and per-assay decoder lock-in. Bottom: \textbf{Module 1} integrates exact \texttt{float32} conditional probabilities over all $V$ items along a short $m \le 32$ rollout via KV-cache rollback (dual-branch $+/-$ or survival-weighted unsigned). \textbf{Module 2} maps multi-scale occupancy features to dense calibrated predictions via a universal readout conditioned solely on unlabeled target control statistics $\mathbf{c}_{\text{assay}} \in \mathbb{R}^{12}$ and fixed prior-scale normalization (\texttt{ScaleNorm}).}
+    \includegraphics[width=0.86\textwidth]{../figures/fig1_method_and_failure_modes.pdf}
+    \caption{\textbf{ASFM inference failure modes and our architecture-agnostic two-module framework.} Top: Step-1 Rank-Shadowing, finite-horizon truncation with structural wrong-sign drift (persisting under Greedy $T{=}0$ and Multi-Draw $M{=}4$), and per-assay decoder lock-in. Bottom: \textbf{Module~1} integrates exact \texttt{float32} conditional probabilities over all $V$ items along a short $m \le 32$ KV-cropped rollout. \textbf{Module~2} maps multi-scale occupancy features to dense calibrated residuals via a universal gene-agnostic readout with pre-projection \texttt{ScaleNorm} and optional Control-Set FiLM from unlabeled controls.}
     \label{fig:overview}
 \end{figure*}
 
-\paragraph{Our Contributions.}
-We propose a general, architecture-agnostic inference and calibration framework for ASFMs, validated extensively on \textsc{CellGemma-E4B} as our flagship large-vocabulary benchmark alongside \textsc{C2S-Scale-Gemma-2-2B} and \textsc{Qwen2.5-1.5B-Instruct}:
-\begin{itemize}[leftmargin=*,itemsep=1.5pt,topsep=2pt]
-    \item \textbf{Short-Step Token-Occupancy De-Quantization (Section~\ref{sec:method_m1}):} Over a short $m \le 32$ rollout, we accumulate exact full-vocabulary conditional probabilities $p_t(s, v \mid h_t)$ in \texttt{float32} using $O(1)$-token KV-cache rollback. We prove exact bounds for Rank-Shadowing recovery (Theorem~\ref{thm:shadow}), derive the full Doob-compensator variance identity proving strict variance reduction on the high-cardinality tail ($m \ll V$; Proposition~\ref{prop:rb}), formalize $\varepsilon$-regularization as conjugate $\operatorname{Beta}(\varepsilon,\varepsilon)$ log-odds shrinkage (Proposition~\ref{prop:bayes}), and prove unbiased importance-weighted \emph{Survival-Weighted Occupancy} under variable set cardinality (Proposition~\ref{prop:survival}).
-    \item \textbf{Control-Set FiLM + \texttt{ScaleNorm} Universal Readout (Section~\ref{sec:method_m2}):} We replace per-dataset MLPs with a gene-agnostic readout modulated via FiLM \citep{perez2018film} from 12 distributional summary statistics $\mathbf{c}_{\text{assay}}$ of \emph{unlabeled} target control cells, stabilized across modalities by dimensionless prior-scale amplitude normalization (\texttt{ScaleNorm}).
-    \item \textbf{Rigorous Multi-Tier Validation (Section~\ref{sec:experiments}):}
-    Across $215$ real \textsc{CellGemma-E4B} conditions (5 splits, 3 cell lines, CRISPRa/CRISPRi), Module~1 beats Step-1 on \textbf{210/215 (97.7\%)} conditions ($18/18$ Wilcoxon tests significant, $p_{\text{BH}}$ down to $3.22 \times 10^{-15}$), including pure logit-space \texttt{LogitDiff} ($+0.041\text{--}0.087$ Residual DEG AUROC), and outperforms single-draw 2,048-token official decoding on matched HepG2 ($N{=}10$) and Jurkat ($N{=}5$) sets at \textbf{5.2$\times$--5.7$\times$ speedup}. Under a single fixed zero-shot protocol (\texttt{+ScaleNorm}) in 3-assay LOAO, our readout beats Prior and No-FiLM on all 3/3 unseen cell lines ($p = 6.25 \times 10^{-7}$ across $N{=}169$) and remains strong without transductive cohort-PMI centering. Decoupling ablations confirm $m{=}32$ occupancy adds $+0.048\text{--}0.066$ $\text{AUC}_{\text{res}}$ and $+41\%\text{--}61\%$ $\text{PR}_{\text{res}}$ over feeding Step-1 ($m{=}1$) features into the identical Module~2 readout.
-    \item \textbf{Principled Negative Result on Test-Time Adaptation (Section~\ref{sec:tta_neg}):} Across 16 OOD conditions, gradient-based causal-LM TTA on unlabeled control sequences slashes LM loss by $>50\%$ yet yields zero significant OOD gain (all $p \ge 0.078$) while inducing anchor forgetting, empirically motivating forward-only readout calibration.
+A growing class of foundation models solves continuous and high-cardinality set prediction by serializing sets into ordered token sequences and training causal Transformers via next-token prediction.
+We call this family \textbf{Autoregressive Set Foundation Models (ASFMs)}, encompassing single-cell perturbation models such as \textsc{CellGemma} \citep{cellgemma2026} (which encodes gene-expression residuals as signed rank-ordered lists \texttt{+GENE1 -GENE2 \dots} over $V \approx 20{,}000$ gene tokens), unsigned cell-sentence models such as \textsc{C2S-Scale} \citep{rizvi2025c2s}, and instruction-tuned LLMs performing extreme multi-label text classification (XMLC) such as \textsc{Qwen2.5} \citep{qwen2025qwen25}.
+
+Despite strong generative pretraining, extracting calibrated continuous vectors or full-vocabulary rankings from an ASFM at inference remains structurally flawed (Figure~\ref{fig:overview}):
+\begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=1pt]
+    \item \textbf{Single-step logit extraction ($m{=}1$)} \citep[\textsc{FIRST};][]{reddy2024first} queries only step-0 logits, suffering \emph{Rank-Shadowing} (upstream drivers suppress downstream targets until emitted) and, in signed ASFMs, step-0 sign saturation ($p_0(+ \mid x) \approx 1.00$), collapsing negative-branch mass to zero.
+    \item \textbf{Autoregressive discrete decoding ($K \ll V$ tokens)}, the default in \textsc{CellGemma} (2,048 tokens $\times M$ draws) and \textsc{C2S-Scale}, leaves $>95\%$ of $V \approx 20{,}000$ items unvisited and exhibits \emph{Structural Wrong-Sign Drift}: $26.5\%\text{--}50.9\%$ of emitted gene signs contradict true residuals---even under deterministic greedy decoding ($T{=}0$, $26.5\%\text{--}29.4\%$) and multi-draw averaging ($M{=}4$, $29.2\%$, $814.7$\,s/condition on T4).
+    \item \textbf{Per-assay readout lock-in}: fitting per-dataset \texttt{Expression\allowbreak Decoder} MLPs blocks zero-shot transfer across unseen cell lines or modalities (CRISPRi $\to$ CRISPRa).
+\end{enumerate}
+
+\paragraph{Contributions.}
+We propose an architecture-agnostic ASFM inference and calibration framework validated on \textsc{CellGemma-E4B}, \textsc{C2S-Scale-Gemma-2-2B}, and \textsc{Qwen2.5-3B-Instruct}:
+\begin{itemize}[leftmargin=*,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{Token-Occupancy De-Quantization (Secs.~\ref{sec:theory}--\ref{sec:method_m1}):} Integrating exact \texttt{float32} conditional probabilities over $m \le 32$ KV-cropped steps, we prove Rank-Shadowing recovery, emitted-item discounting, and signed recovery (Theorem~\ref{thm:shadow}), exact Doob-compensator variance reduction (Proposition~\ref{prop:rb}; $2.22\times$ empirically), $\operatorname{Beta}(\varepsilon,\varepsilon)$ shrinkage (Remark~\ref{rem:bayes}), and unbiased survival occupancy (Proposition~\ref{prop:survival}).
+    \item \textbf{Universal Residual Readout (Sec.~\ref{sec:method_m2}):} A gene-agnostic readout with pre-projection \texttt{ScaleNorm} ($b_v+\hat{\Delta}_{\text{res},v}\ge 0$ preserved, control-std fallback at $\Delta_{\text{prior}}\equiv 0$) and optional Control-Set FiLM from unlabeled control statistics $\mathbf{c}_{\text{assay}}\in\mathbb{R}^{12}$.
+    \item \textbf{Multi-Tier Validation \& Controlled Negative Result (Sec.~\ref{sec:experiments}):} Across 215 \textsc{CellGemma} conditions, Module~1 beats Step-1 on \textbf{210/215 (97.7\%)} and outperforms Official $M{=}4$, Greedy ($T{=}0$), and 256t at \textbf{22.1$\times$ speedup over $M{=}4$}. Module~2 beats Prior, Control-PCA Ridge, and $m{=}1$ on 3/3 unseen assays ($p \le 1.28\times 10^{-17}$), transfers to \textsc{C2S-Scale} ($N{=}100$) and \textsc{Qwen2.5-3B} XMLC ($N{=}500$), and explains why input-side TTA and output-side \textsc{Tent} fail on OOD sets ($N{=}20$).
 \end{itemize}
 
 \section{Problem Formulation and Theory}
 \label{sec:theory}
 
-Let $\mathcal{V} = \{1, \dots, V\}$ be a discrete item vocabulary (e.g., $V \approx 18{,}200$ gene tokens in \textsc{CellGemma}, or $V \in [28, 100]$ labels in XMLC). Given context $x$, an ASFM defines an autoregressive distribution over ordered sequences $Y_{0:T-1} = (y_0, \dots, y_{T-1})$ over $\mathcal{V}$ (unsigned) or $\mathcal{S} \times \mathcal{V}$ with $\mathcal{S} = \{+, -\}$ (signed), with prefix history $h_t = (x, Y_{0:t-1})$ and filtration $\mathcal{F}_{t-1} = \sigma(Y_{0:t-1})$ for $t \in \{0, \dots, m-1\}$.
+Let $\mathcal{V} = \{1, \dots, V\}$ be a discrete item vocabulary (e.g., $V \approx 18{,}200$ gene tokens in \textsc{CellGemma}, or $V \in [28, 50]$ labels in XMLC). Given context $x$, an ASFM defines an autoregressive distribution over ordered sequences $Y_{0:T-1} = (y_0, \dots, y_{T-1})$ over $\mathcal{V}$ (unsigned) or $\mathcal{S} \times \mathcal{V}$ with $\mathcal{S} = \{+, -\}$ (signed), with prefix history $h_t = (x, Y_{0:t-1})$ and filtration $\mathcal{F}_{t-1} = \sigma(Y_{0:t-1})$ for $t \in \{0, \dots, m-1\}$.
 
 \subsection{Rank-Shadowing, Support Collapse, and Unmasking}
 
-Consider a generalized Plackett-Luce / autoregressive cascade model \citep{luce1959individual,plackett1975analysis} partitioning $\mathcal{V}$ into disjoint upstream drivers $\mathcal{V}_{\text{up}}$ ($|\mathcal{V}_{\text{up}}| = r \ll V$), downstream active targets $\mathcal{V}_{\text{down}}$ ($|\mathcal{V}_{\text{down}}| = q$), and background items $\mathcal{V}_{\text{bg}} = \mathcal{V} \setminus (\mathcal{V}_{\text{up}} \cup \mathcal{V}_{\text{down}})$, with intrinsic utilities $u(v)$ satisfying $\min_{u \in \mathcal{V}_{\text{up}}} u(u) > \max_{w \in \mathcal{V}_{\text{down}} \cup \mathcal{V}_{\text{bg}}} u(w)$ and $\min_{v \in \mathcal{V}_{\text{down}}} u(v) > \max_{w \in \mathcal{V}_{\text{bg}}} u(w)$.
-At step $t$, unemitted upstream drivers suppress downstream logits via
+Consider a generalized Plackett-Luce / autoregressive cascade model \citep{luce1959individual,plackett1975analysis} partitioning $\mathcal{V}$ into disjoint upstream drivers $\mathcal{V}_{\text{up}}$ ($|\mathcal{V}_{\text{up}}| = r \ll V$), downstream active targets $\mathcal{V}_{\text{down}}$ ($|\mathcal{V}_{\text{down}}| = q$), and background items $\mathcal{V}_{\text{bg}} = \mathcal{V} \setminus (\mathcal{V}_{\text{up}} \cup \mathcal{V}_{\text{down}})$, with utilities $u(v)$ satisfying $\min_{u \in \mathcal{V}_{\text{up}}} u(u) > \max_{w \notin \mathcal{V}_{\text{up}}} u(w)$ and $\min_{v \in \mathcal{V}_{\text{down}}} u(v) > \max_{w \in \mathcal{V}_{\text{bg}}} u(w)$.
+Unemitted upstream drivers suppress downstream logits via
 \begin{equation}
 \label{eq:cascade}
 z_t(v \mid h_t) = u(v) - \lambda \sum_{u \in \mathcal{V}_{\text{up}} \setminus Y_{0:t-1}} w_{u \to v}, \qquad \lambda > 0,
 \end{equation}
-where $w_{u \to v} = 1$ for $v \in \mathcal{V}_{\text{down}}$ and $w_{u \to v} = 0$ for $v \in \mathcal{V}_{\text{up}} \cup \mathcal{V}_{\text{bg}}$.
-In signed ASFMs, a second step-0 failure occurs when sign-branch probabilities saturate ($p_0(+ \mid x) \to 1, p_0(- \mid x) \to 0$), collapsing $p_0(-, v \mid x) = p_0(- \mid x)\,p_0(v \mid x, -) \to 0$.
+where $w_{u \to v} = 1$ for $v \in \mathcal{V}_{\text{down}}$ and $0$ otherwise.
+In signed ASFMs, step-0 sign saturation ($p_0(+ \mid x) \to 1, p_0(- \mid x) \to 0$) additionally collapses $p_0(-, v \mid x) = p_0(- \mid x)\,p_0(v \mid x, -) \to 0$.
 
-\begin{theorem}[Support Collapse vs.\ Short-Step Unmasking]
+\begin{theorem}[Support Collapse, Unmasking, Emitted-Item Discounting, and Signed Recovery]
 \label{thm:shadow}
-Under the cascade model~\eqref{eq:cascade} over vocabulary size $V$ with $r \ll V$ upstream drivers and $q$ downstream targets:
-\begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
-    \item \textbf{(Truncation Support Loss)} Any $K$-step discrete rollout emits at most $K$ distinct tokens $\hat{S}_K$, collapsing all $V - K$ unvisited items into a single tied zero-rank equivalence class; active items ranked beyond position $K$ incur zero recall within $\hat{S}_K$ and contribute $0.5$ pairwise AUROC on all unvisited pairs.
-    \item \textbf{(Step-1 Shadowing Collapse)} Whenever $\lambda r$ exceeds $\max_{v \in \mathcal{V}_{\text{down}}} u(v) - \min_{w \in \mathcal{V}_{\text{bg}}} u(w)$, every downstream active item has strictly smaller Step-1 logit than every background item, forcing $\operatorname{AUROC}_{\text{Step-1}}(\mathcal{V}_{\text{down}}, \mathcal{V}_{\text{bg}}) = 0$ and capping overall active-vs-background AUROC at $\frac{r}{r + q}$.
-    \item \textbf{(Short-Step Post-Unmasking Recovery)} For any horizon $m > r$ under greedy without-replacement unmasking, all $r$ upstream drivers are emitted in steps $0, \dots, r-1$. Consequently, for every step $t \ge r$, the post-unmasking occupancy $\tilde{O}_{r:m}(v) = \sum_{t=r}^{m-1} \gamma^{t-r} p_t(v \mid h_t)$ assigns strictly positive mass to all $V - r$ unemitted items (and the full sum $O_m$ to all $V$ items) in $O(m)$ forward steps, strictly preserving the exact utility ordering $u(v) > u(w)$ for all unemitted tail items $v, w \notin Y_{0:m-1}$. Furthermore, the full sum $O_m(v) > O_m(w)$ holds for any unemitted pair $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$ whenever the utility margin satisfies $e^{u(v)-u(w)} - 1 > \big(\sum_{t=0}^{r-1} \gamma^t Z_t^{-1}\big) / \big(\sum_{t=r}^{m-1} \gamma^t Z_t^{-1}\big)$, where $Z_t$ is the step-$t$ partition function.
+Under~\eqref{eq:cascade} over vocabulary size $V$ with $r \ll V$ upstream drivers and $q$ downstream targets:
+\begin{enumerate}[leftmargin=*,itemsep=0.8pt,topsep=1.5pt]
+    \item \textbf{(Truncation Support Loss)} Any $K$-step discrete rollout emits at most $K$ distinct tokens $\hat{S}_K$, collapsing all $V - |\hat{S}_K| \ge V - K$ unvisited items into a single tied equivalence class; any unvisited active item $v \notin \hat{S}_K$ incurs zero recall in $\hat{S}_K$ and contributes $0.5$ pairwise AUROC against unvisited background items.
+    \item \textbf{(Step-1 Shadowing Collapse)} If $\lambda r$ exceeds $\max_{v \in \mathcal{V}_{\text{down}}} u(v) - \min_{w \in \mathcal{V}_{\text{bg}}} u(w)$, every downstream item has strictly smaller Step-1 logit than every background item, forcing $\operatorname{AUROC}_{\text{Step-1}}(\mathcal{V}_{\text{down}}, \mathcal{V}_{\text{bg}}) = 0$ and capping active-vs-background AUROC at $\frac{r}{r + q}$.
+    \item \textbf{(Post-Unmasking Recovery \& Emitted-Item Trade-Off)} For any $m > r$ under greedy without-replacement unmasking, all $r$ upstream drivers emit in steps $0, \dots, r-1$. Post-unmasking occupancy $\tilde{O}_{r:m}(v) = \sum_{t=r}^{m-1} \gamma^{t-r} p_t(v \mid h_t)$ strictly preserves $u(v) > u(w)$ on all unemitted pairs $v, w \notin Y_{0:m-1}$ in $O(m)$ steps, while $O_m(v) > O_m(w)$ on unemitted $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$ whenever $e^{u(v)-u(w)} - 1 > (\sum_{t=0}^{r-1} \gamma^t Z_t^{-1}) / (\sum_{t=r}^{m-1} \gamma^t Z_t^{-1})$. Conversely, an active item $v$ emitted at step $t_0 < m$ gets $p_t(v \mid h_t) = 0$ for $t > t_0$, so $\gamma{=}1$ can invert $O_m(v) < O_m(w)$ against an unemitted background item $w$ at high entropy ($p_{t_0}(v)/p_{\max}(w) < m$). Geometric discounting $\gamma \in (0, 1)$ bounds unemitted mass by $\frac{1-\gamma^m}{1-\gamma} p_{\max}(w)$, preserving $O_m(v) > O_m(w)$ whenever $p_{t_0}(v)/p_{\max}(w) > \gamma^{-t_0}\frac{1-\gamma^m}{1-\gamma}$.
+    \item \textbf{(Signed Branch-Saturation Recovery)} In a signed ASFM, if $p_0(+ \mid h_0) = 1, p_0(- \mid h_0) = 0$, then $O_1^-(v) \equiv 0$, collapsing $\hat{r}_1(v)$ to the positive branch alone. Once any step $t \in \{1,\dots,m-1\}$ has $p_t(- \mid h_t) > 0$, $O_m^-(v) \ge \gamma^t p_t(- \mid h_t)p_t(v \mid h_t,-) > 0$ restores full-vocabulary negative-branch discrimination on all unemitted items.
 \end{enumerate}
 \end{theorem}
-The full proof appears in Appendix~\ref{app:proofs}.
+Full proofs appear in Appendix~\ref{app:proofs}. Part~(3) formalizes the exact discount trade-off: $\gamma$ must stay near $1$ to weight post-unmasking steps $t \ge r$, yet strictly $<1$ to prevent early-emitted drivers from being overtaken at high entropy (verified in Section~\ref{sec:exp_tier1}).
 
-\subsection{Doob-Compensator Variance, Bayesian Shrinkage, and Survival Weighting}
+\subsection{Doob-Compensator Variance and Survival Weighting}
 
-Let $\hat{I}_m(s, v) = \sum_{t=0}^{m-1} \gamma^t \mathbb{I}[y_t = (s, v)]$ denote the discounted discrete indicator count from a stochastic trajectory $Y_{0:m-1}$, and define its \emph{predictable Doob compensator} (step-wise conditional expectation):
+Let $\hat{I}_m(s, v) = \sum_{t=0}^{m-1} \gamma^t \mathbb{I}[y_t = (s, v)]$ be the discounted indicator count of a stochastic trajectory $Y_{0:m-1}$, and define its \emph{predictable Doob compensator}:
 \begin{equation}
 \label{eq:doob}
 \hat{O}_m(s, v) = \sum_{t=0}^{m-1} \gamma^t p_t(s, v \mid \mathcal{F}_{t-1}).
 \end{equation}
-Crucially, because future conditional probabilities $p_j(s,v \mid \mathcal{F}_{j-1})$ ($j > t$) depend on $y_t$ under without-replacement decoding, $\hat{O}_m$ is a Doob compensator over nested filtrations rather than a single-$\sigma$-algebra Rao-Blackwell estimator. We characterize its exact variance gap below.
+Because future conditional probabilities $p_j(s,v \mid \mathcal{F}_{j-1})$ ($j > t$) depend on $y_t$ under without-replacement decoding, $\hat{O}_m$ is a nested-filtration Doob compensator rather than a single-$\sigma$-algebra Rao-Blackwell estimator.
 
-\begin{proposition}[Exact Doob-Compensator Variance Identity and Tail Reduction]
+\begin{proposition}[Exact Doob-Compensator Variance Identity]
 \label{prop:rb}
-Let $D_t = \mathbb{I}[y_t = (s,v)] - p_t(s,v \mid \mathcal{F}_{t-1})$ be the step-$t$ martingale difference with $\gamma \in (0, 1]$. Then $\mathbb{E}[\hat{O}_m(s,v)] = \mathbb{E}[\hat{I}_m(s,v)]$ and
+Let $D_t = \mathbb{I}[y_t = (s,v)] - p_t(s,v \mid \mathcal{F}_{t-1})$ with $\gamma \in (0, 1]$. Then $\mathbb{E}[\hat{O}_m] = \mathbb{E}[\hat{I}_m]$ and
 \begin{equation}
 \label{eq:var_exact}
 \begin{aligned}
 \operatorname{Var}(\hat{I}_m) - \operatorname{Var}(\hat{O}_m)
 &= \sum_{t=0}^{m-1} \gamma^{2t} \mathbb{E}\!\left[p_t(1 - p_t)\right] \\
-&\quad + 2 \sum_{0 \le t < j \le m-1} \gamma^{t+j} \operatorname{Cov}(D_t, p_j).
+&\quad + 2 \sum_{0 \le t < j < m} \gamma^{t+j} \operatorname{Cov}(D_t, p_j).
 \end{aligned}
 \end{equation}
-In particular: (i) for any individual step $t$, $\operatorname{Var}(p_t) \le \operatorname{Var}(\mathbb{I}[y_t=(s,v)])$ unconditionally; (ii) for top-$m$ high-probability items drawn without replacement, the negative cross-covariance $\operatorname{Cov}(D_t, p_j) < 0$ can reverse the inequality (e.g., for $V{=}2, p_0{=}0.5, m{=}2, \gamma{=}1$, $\operatorname{Var}(\hat{I}_2) = 0 < 0.25 = \operatorname{Var}(\hat{O}_2)$); (iii) however, for any high-cardinality tail item satisfying $p_j \le c/V$ almost surely for all $j < m$, whenever $2c(m-1) < V$ we have strict variance reduction $\operatorname{Var}(\hat{O}_m) < \operatorname{Var}(\hat{I}_m)$ (covering $>99.8\%$ of a $V \approx 20{,}000$ vocabulary at $m \le 32$). Averaging across $B$ i.i.d.\ trajectories further reduces variance by $1/B$.
+Specifically: (i) for any single step $t$, $\operatorname{Var}(p_t) \le \operatorname{Var}(\mathbb{I}[y_t=(s,v)])$ unconditionally; (ii) for top-$m$ high-probability without-replacement items, $\operatorname{Cov}(D_t, p_j) < 0$ can reverse the inequality (e.g., $V{=}2, p_0{=}0.5, m{=}2, \gamma{=}1 \Rightarrow \operatorname{Var}(\hat{I}_2)=0 < 0.25 = \operatorname{Var}(\hat{O}_2)$); (iii) for any tail item with $p_j \le c/V$ a.s.\ for all $j < m$ and $2c(m-1) < V$ (i.e., $p_j < \frac{1}{2(m-1)}$), strict reduction $\operatorname{Var}(\hat{O}_m) < \operatorname{Var}(\hat{I}_m)$ holds. By Markov's inequality, at most $2(m-1)$ items can exceed $\frac{1}{2(m-1)}$ at any single step; averaging $B$ i.i.d.\ trajectories scales variance by $1/B$.
 \end{proposition}
 
-For signed ASFMs, we map dual-branch occupancies $(O_m^+(v), O_m^-(v))$ to a continuous signed score via the regularized log-occupancy ratio:
+For signed ASFMs, we map $(O_m^+(v), O_m^-(v))$ to a continuous signed score via regularized log-occupancy odds:
 \begin{equation}
 \label{eq:logratio}
 \hat{r}_m(v) = \log \frac{O_m^+(v) + \varepsilon}{O_m^-(v) + \varepsilon}, \qquad \varepsilon > 0.
 \end{equation}
+\begin{remark}[Bayesian Pseudocount Shrinkage]
+\label{rem:bayes}
+Treating $(O_m^+(v), O_m^-(v))$ as fractional pseudo-counts under a symmetric $\operatorname{Beta}(\varepsilon, \varepsilon)$ prior on $\theta_v = \Pr(+\mid v)$, Eq.~\eqref{eq:logratio} equals the conjugate posterior-mean log-odds and enforces uniform Lipschitz stability $|\partial \hat{r}_m / \partial O_m^\pm| \le \varepsilon^{-1}$ on low-mass background items.
+\end{remark}
 
-\begin{proposition}[Bayesian Pseudocount Shrinkage]
-\label{prop:bayes}
-Under a symmetric $\operatorname{Beta}(\varepsilon, \varepsilon)$ prior on directional rate $\theta_v = \Pr(+\mid v)$ with fractional pseudo-counts $(O_m^+(v), O_m^-(v))$, Eq.~\eqref{eq:logratio} equals the exact posterior-mean log-odds $\log \frac{\mathbb{E}[\theta_v \mid O_m^+, O_m^-]}{1 - \mathbb{E}[\theta_v \mid O_m^+, O_m^-]}$. Moreover, $|\partial \hat{r}_m / \partial O_m^\pm| \le \varepsilon^{-1}$ uniformly, bounding ratio sensitivity on low-mass background items where $O_m^+, O_m^- \to 0$.
-\end{proposition}
-
-For variable-cardinality sets (e.g., multi-label NLP where $|Y^\star| \in [1, 5]$), rolling out past termination injects post-EOS noise. Define \emph{Survival-Weighted Occupancy}:
+For variable-cardinality sets (e.g., multi-label NLP), rolling out past termination injects post-EOS noise. Define \emph{Survival-Weighted Occupancy}:
 \begin{equation}
 \label{eq:survival}
 \begin{aligned}
-O_m^{\mathrm{surv}}(v; H_{0:m-1}) &= \sum_{t=0}^{m-1} \gamma^t S_t(H_{0:t-1})\, p_t(v \mid H_{0:t-1}), \\
+O_m^{\mathrm{surv}}(v; H) &= \sum_{t=0}^{m-1} \gamma^t S_t(H_{0:t-1})\, p_t(v \mid H_{0:t-1}), \\
 S_t(H_{0:t-1}) &= \prod_{j=0}^{t-1} \big(1 - p_{\text{stop}}(H_{0:j-1})\big),
 \end{aligned}
 \end{equation}
-where $p_t(\cdot \mid h_t)$ is normalized over $\mathcal{V} \cup \{\text{EOS}\}$ and $p_{\text{stop}}(h_j) = p_j(\text{EOS} \mid h_j) < 1$ on reachable prefixes.
+where $p_t(\cdot \mid h_t)$ is normalized strictly over $\mathcal{V} \cup \{\text{EOS}\}$ and $p_{\text{stop}}(h_j) = p_j(\text{EOS} \mid h_j) < 1$ on reachable prefixes.
 
 \begin{proposition}[Importance-Weighted Unbiased Pre-EOS Occupancy]
 \label{prop:survival}
-Let $\tau_{\text{stop}} = \inf\{t \ge 0 : y_t = \text{EOS}\}$. Suppose non-EOS prefix trajectories $H_{0:m-1} \in \mathcal{V}^m$ are sampled from the conditional non-EOS proposal $q(y_j \mid h_j) = \frac{p_j(y_j \mid h_j)}{1 - p_{\text{stop}}(h_j)}$ ($y_j \in \mathcal{V}$). Then for $\gamma = 1$, $O_m^{\mathrm{surv}}(v; H_{0:m-1})$ is an exact unbiased importance-weighted estimator of expected pre-termination occupancy:
+Let $\tau_{\text{stop}} = \inf\{t \ge 0 : y_t = \text{EOS}\}$. If non-EOS trajectories $H_{0:m-1} \in \mathcal{V}^m$ are drawn from the conditional non-EOS proposal $q(y_j \mid h_j) = \frac{p_j(y_j \mid h_j)}{1 - p_{\text{stop}}(h_j)}$ ($y_j \in \mathcal{V}$), then at $\gamma{=}1$, $O_m^{\mathrm{surv}}(v; H)$ is an exact unbiased importance-weighted estimator of pre-EOS occupancy:
 \begin{equation}
 \mathbb{E}_{H \sim q}\!\left[O_m^{\mathrm{surv}}(v; H)\right] = \mathbb{E}_{Y \sim p}\!\left[\sum_{t=0}^{\min(m,\tau_{\text{stop}})-1} \mathbb{I}[y_t = v]\right].
 \end{equation}
 \end{proposition}
-In practice (Section~\ref{sec:exp_tier5}), we evaluate Eq.~\eqref{eq:survival} along a single deterministic greedy non-EOS path as a fast $B{=}1$ mode approximation to the importance-weighted expectation.
+In Section~\ref{sec:exp_tier5}, we validate both exact importance-sampled trajectories $H \sim q$ ($B{=}4$) and the fast $B{=}1$ greedy non-EOS approximation.
 
 \section{Method}
 \label{sec:method}
@@ -133,29 +129,23 @@ In practice (Section~\ref{sec:exp_tier5}), we evaluate Eq.~\eqref{eq:survival} a
 \subsection{Module 1: Short-Step Token-Occupancy De-Quantization}
 \label{sec:method_m1}
 
-Algorithm~\ref{alg:occupancy} details exact KV-cropped extraction for signed ASFMs (the unsigned variant omits sign branching and applies Eq.~\eqref{eq:survival}). After a single chunked prefill of prompt $x$, each step $t < m$:
-(1) reads exact branch probabilities $p_t(+), p_t(-)$ from current logits (accounting for step-dependent whitespace-merged sign tokens, e.g., \texttt{'+'} at $t{=}0$ vs.\ \texttt{' +'} at $t{\ge}1$);
-(2) probes $s_t^+$, records exact \texttt{float32} joint probabilities $p_t(+, v)$ and raw logits $z_t^+(v)$, then rolls back the KV cache by one token (\texttt{CropKV(KV, -1)});
-(3) probes $s_t^-$, records $p_t(-, v)$ and $z_t^-(v)$;
-(4) masks already-emitted items $\mathcal{E} \subset \mathcal{V}$ and selects $(s_t^\star, v_t^\star)$ via greedy argmax ($B{=}1$) or temperature-scaled sampling ($B{>}1$). If $s_t^\star = s_t^-$, the KV cache already ends at $s_t^-$ and advances by $v_t^\star$ alone; if $s_t^\star = s_t^+$, we first roll back $s_t^-$ via \texttt{CropKV(KV, -1)} and advance by $(s_t^+, v_t^\star)$.
+Algorithm~\ref{alg:occupancy} details exact KV-cropped extraction for signed ASFMs (unsigned ASFMs omit sign branching and apply Eq.~\eqref{eq:survival}). After one chunked prefill of prompt $x$, each step $t < m$: (1) reads $p_t(+), p_t(-)$ from current logits (accounting for step-dependent whitespace-merged sign tokens, e.g., \texttt{'+'} at $t{=}0$ vs.\ \texttt{' +'} at $t{\ge}1$); (2) probes $s_t^+$, records \texttt{float32} joint probabilities $p_t(+, v)$ and logits $z_t^+(v)$, and rolls back the KV cache by one token (\texttt{CropKV(KV, -1)}); (3) probes $s_t^-$ and records $p_t(-, v), z_t^-(v)$; (4) masks already-emitted items $\mathcal{E} \subset \mathcal{V}$ and selects $(s_t^\star, v_t^\star)$ via greedy argmax ($B{=}1$) or sampling ($B{>}1$). Executing at most $4m \le 128$ single-token forward steps (independent of $V$), \texttt{float32} accumulation avoids \texttt{float16} underflow ($+0.026\text{--}0.030$ AUROC; Appendix~\ref{app:ablation}). On diverse multi-pathway cohorts ($N \ge 30$), optional Pointwise Mutual Information (PMI) centering subtracts the cohort mean $\bar{r}(v) = \frac{1}{N}\sum_{i=1}^N \hat{r}_m(v; x_i)$ to remove housekeeping-gene bias; we explicitly evaluate both cohort-PMI and strictly non-transductive single-sample (\texttt{no PMI}) modes and document small-cohort PMI failure in Section~\ref{sec:ablation}.
 
 \begin{algorithm}[t]
 \caption{Short-Step Dual-Branch Token-Occupancy De-Quantization}
 \label{alg:occupancy}
+\small
 \begin{algorithmic}[1]
-\REQUIRE Frozen ASFM $f_\theta$, prompt $x$, item tokens $\mathcal{V}$, horizon $m \le 32$, discount $\gamma$, pseudocount $\varepsilon$, rollouts $B \ge 1$.
-\STATE $\mathrm{KV}_0, \ell_0 \leftarrow \textsc{ChunkedPrefill}(f_\theta, x)$
-\STATE Initialize $O^+, O^- \leftarrow \mathbf{0} \in \mathbb{R}^{V}$ (\texttt{float32})
+\REQUIRE Frozen ASFM $f_\theta$, prompt $x$, items $\mathcal{V}$, horizon $m \le 32$, discount $\gamma$, pseudocount $\varepsilon$, rollouts $B \ge 1$.
+\STATE $\mathrm{KV}_0, \ell_0 \leftarrow \textsc{ChunkedPrefill}(f_\theta, x)$; \quad $O^+, O^- \leftarrow \mathbf{0} \in \mathbb{R}^{V}$ (\texttt{float32})
 \FOR{$b = 1$ to $B$}
     \STATE $\mathrm{KV} \leftarrow \mathrm{KV}_0$, $\ell \leftarrow \ell_0$, $\mathcal{E} \leftarrow \emptyset$
     \FOR{$t = 0$ to $m - 1$}
         \STATE $(s^+, s^-) \leftarrow \textsc{SignTokens}(t)$; read $p^+, p^-$ from $\operatorname{softmax}(\ell)$
-        \STATE $z^+ \leftarrow \textsc{Step}(f_\theta, \mathrm{KV}, s^+)$; $p_t^+ \leftarrow p^+ \cdot \operatorname{softmax}(z^+)[\mathcal{V}]$
-        \STATE $\textsc{CropKV}(\mathrm{KV}, -1)$ \COMMENT{Rollback $s^+$}
+        \STATE $z^+ \leftarrow \textsc{Step}(f_\theta, \mathrm{KV}, s^+)$; $p_t^+ \leftarrow p^+ \cdot \operatorname{softmax}(z^+)[\mathcal{V}]$; $\textsc{CropKV}(\mathrm{KV}, -1)$
         \STATE $z^- \leftarrow \textsc{Step}(f_\theta, \mathrm{KV}, s^-)$; $p_t^- \leftarrow p^- \cdot \operatorname{softmax}(z^-)[\mathcal{V}]$
         \STATE $O^+ \mathrel{+}= \frac{\gamma^t}{B} p_t^+$; \quad $O^- \mathrel{+}= \frac{\gamma^t}{B} p_t^-$
-        \STATE Pick $(s^\star, v^\star)$ with $v^\star \in \mathcal{V} \setminus \mathcal{E}$ (greedy or MC sample)
-        \STATE $\mathcal{E} \leftarrow \mathcal{E} \cup \{v^\star\}$
+        \STATE Pick $(s^\star, v^\star)$ with $v^\star \in \mathcal{V} \setminus \mathcal{E}$; \quad $\mathcal{E} \leftarrow \mathcal{E} \cup \{v^\star\}$
         \IF{$s^\star = s^-$}
             \STATE $\ell \leftarrow \textsc{Step}(f_\theta, \mathrm{KV}, v^\star)$ \COMMENT{Reuse cached $s^-$}
         \ELSE
@@ -167,63 +157,324 @@ Algorithm~\ref{alg:occupancy} details exact KV-cropped extraction for signed ASF
 \end{algorithmic}
 \end{algorithm}
 
-\paragraph{Complexity, Float32 Precision, and PMI Centering.}
-Algorithm~\ref{alg:occupancy} executes at most $4m \le 128$ single-token forward steps (average $\approx 3.5m$) independent of $V$, versus $1{,}200\text{--}2{,}048$ tokens per draw ($\times M{=}10\text{--}16$) in official sampling. Accumulating $O_m^\pm$ in \texttt{float32} avoids \texttt{float16} underflow below $6\times 10^{-5}$ ($+0.026\text{--}0.030$ AUROC in Appendix~\ref{app:ablation}). On diverse multi-pathway cohorts ($N \ge 30$), optional Pointwise Mutual Information (PMI) centering subtracts the cohort background mean $\bar{r}(v) = \frac{1}{N}\sum_{i=1}^N \hat{r}_m(v; x_i)$ to remove unconditional housekeeping-gene bias; we explicitly evaluate both cohort-PMI and strictly non-transductive single-sample (\texttt{no PMI}) variants in Section~\ref{sec:exp_tier3}.
-
-\subsection{Module 2: Control-Set FiLM + \texttt{ScaleNorm} Universal Readout}
+\subsection{Module 2: Universal Residual Readout + Pre-Projection \texttt{ScaleNorm} \& FiLM}
 \label{sec:method_m2}
 
-To convert occupancy features into continuous calibrated residuals $\hat{\Delta}_{\text{res}}$ (yielding $\hat{\Delta} = \Delta_{\text{prior}} + \hat{\Delta}_{\text{res}}$, where $\Delta_{\text{prior}}$ is the benchmark's baseline perturbation prior provided as input to \textsc{CellGemma} under \texttt{prior\_mode="cell"}; Appendix~\ref{app:repro}) without per-dataset readout training, we train a single gene-agnostic universal readout $g_\phi(\mathbf{X}(v), b_v, \mathbf{c}_{\text{assay}})$:
-\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
-    \item \textbf{Multi-Scale Occupancy Features $\mathbf{X}(v) \in \mathbb{R}^{26}$:} For $\gamma \in \{0.5, 0.9, 1.0\}$, six discounted statistics ($\log(O^+ + \varepsilon)$, $\log(O^- + \varepsilon)$, $O^+ - O^-$, log-ratio, mean logit-diff, mean logit; 18 features), three step-1 vs.\ tail unmasking contrasts ($z_0^+ - z_0^-$, tail mean, and their difference), and five expression-context scalars (control $c_v$, standardized $c_v/\sigma_c$, prior baseline $b_v = \max(0, c_v + \Delta_{\text{prior},v})$, $\Delta_{\text{prior},v}$, and $\mathbb{I}[c_v > 0]$).
-    \item \textbf{Unlabeled Control-Set Context $\mathbf{c}_{\text{assay}} \in \mathbb{R}^{12}$:} Permutation-invariant summaries \citep{zaheer2017deepsets} of \emph{unlabeled} target control cells $\mathbf{C}_{\text{ctrl}}$ (requiring zero target-assay readout training labels): 7 non-zero quantiles ($q_{10}$, $q_{25}$, $q_{50}$, $q_{75}$, $q_{90}$, $q_{95}$, $q_{99}$), zero-sparsity fraction, global mean/std, and non-zero mean/std.
-    \item \textbf{FiLM Conditioning and Non-Negativity:} A 2-layer residual MLP (width 48, LayerNorm input) applies bounded affine FiLM \citep{perez2018film} $\mathbf{h} \leftarrow \operatorname{SiLU}(\mathbf{h} \odot (1 + 0.3\tanh \boldsymbol{\gamma}(\mathbf{c}_{\text{assay}})) + \boldsymbol{\beta}(\mathbf{c}_{\text{assay}}))$ and softplus scale $s(\mathbf{c}_{\text{assay}})$, followed by smooth non-negativity projection $\hat{\Delta}_{\text{res}, v} = b_v(\exp(\mathrm{clip}(\tilde{r}_v/b_v, -20, 0)) - 1)$ for $\tilde{r}_v < 0$ (and $\tilde{r}_v$ for $\tilde{r}_v \ge 0$), guaranteeing $b_v + \hat{\Delta}_{\text{res}, v} \ge 0$.
-    \item \textbf{Prior-Scale Amplitude Normalization (\texttt{ScaleNorm}):} Because residual variance scales differently across perturbation modalities (e.g., CRISPRi vs.\ CRISPRa), we apply fixed-ratio standard-deviation calibration using the benchmark prior's scale:
+To map occupancy features to continuous calibrated residuals $\hat{\Delta}_{\text{res}}$ ($\hat{\Delta} = \Delta_{\text{prior}} + \hat{\Delta}_{\text{res}}$, where $\Delta_{\text{prior}}$ is the benchmark perturbation prior passed to \textsc{CellGemma} under \texttt{prior\_mode="cell"}; Appendix~\ref{app:repro}) without per-assay decoder training, we train a single gene-agnostic universal readout $g_\phi(\mathbf{X}(v), b_v, \mathbf{c}_{\text{assay}})$:
+\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=1.5pt]
+    \item \textbf{Multi-Scale Occupancy Features $\mathbf{X}(v) \in \mathbb{R}^{26}$:} For $\gamma \in \{0.5, 0.9, 1.0\}$, six discounted occupancy/logit summaries (18 features), three step-1 vs.\ tail contrasts, and five expression-context scalars ($c_v, c_v/\sigma_c, b_v = \max(0, c_v+\Delta_{\text{prior},v}), \Delta_{\text{prior},v}, \mathbb{I}[c_v>0]$; full list in Appendix~\ref{app:repro}).
+    \item \textbf{Gene-Agnostic Residual MLP + Optional Control-Set FiLM:} A 2-layer width-48 residual MLP maps $\mathbf{X}(v)$ to a raw signed amplitude $\tilde{r}_v$. Optionally, 12 permutation-invariant statistics $\mathbf{c}_{\text{assay}} \in \mathbb{R}^{12}$ of \emph{unlabeled} target control cells \citep[7 non-zero quantiles, zero fraction, global/non-zero mean \& std;][]{zaheer2017deepsets} modulate hidden layers via bounded FiLM \citep{perez2018film} $\mathbf{h} \leftarrow \operatorname{SiLU}(\mathbf{h} \odot (1 + 0.3\tanh \boldsymbol{\gamma}(\mathbf{c}_{\text{assay}})) + \boldsymbol{\beta}(\mathbf{c}_{\text{assay}}))$ and a softplus assay scalar (which shapes training gradients and cancels under \texttt{ScaleNorm} at inference). As Section~\ref{sec:exp_tier3} shows, multi-assay pooling plus \texttt{ScaleNorm} drives the bulk of cross-assay transfer, while FiLM provides a highly significant refinement in strictly single-sample inference (\texttt{no PMI}).
+    \item \textbf{Pre-Projection Prior-Scale Normalization (\texttt{ScaleNorm}):} Because residual variance differs across modalities (CRISPRi vs.\ CRISPRa), we normalize $\tilde{r}_v$ \emph{before} smooth non-negativity projection with stabilizer $b_s = \max(b_v, 0) + 10^{-6}$:
     \begin{equation}
     \label{eq:scalenorm}
-    \tilde{\Delta}_{\text{res}} = \hat{\Delta}_{\text{res}} \cdot \frac{\kappa\,\operatorname{std}(\Delta_{\text{prior}})}{\operatorname{std}(\hat{\Delta}_{\text{res}}) + 10^{-8}}, \qquad \kappa = 0.35.
+    \begin{aligned}
+    r_v^{\mathrm{SN}} &= \tilde{r}_v \cdot \frac{\kappa\, \sigma_{\text{ref}}}{\operatorname{std}(\tilde{r}) + 10^{-8}}, \\
+    \hat{\Delta}_{\text{res}, v} &= \begin{cases} r_v^{\mathrm{SN}}, & r_v^{\mathrm{SN}} \ge 0, \\ b_s\!\left(e^{\mathrm{clip}(r_v^{\mathrm{SN}}/b_s, -20, 0)} - 1\right)\!, & r_v^{\mathrm{SN}} < 0, \end{cases}
+    \end{aligned}
     \end{equation}
+    with $\kappa{=}0.35$ (source-only inner CV in Appendix~\ref{app:loao_full}) and $\sigma_{\text{ref}} = \operatorname{std}(\Delta_{\text{prior}})$ when $\operatorname{std}(\Delta_{\text{prior}}) > 10^{-6}$, or control-scale fallback $\sigma_{\text{ref}} = 0.15\,\operatorname{std}(c)$ ($\kappa\sigma_{\text{ref}} = 0.0525\,\operatorname{std}(c)$) when $\Delta_{\text{prior}} \equiv 0$. Executing \texttt{ScaleNorm} \emph{prior} to projection guarantees $b_v + \hat{\Delta}_{\text{res},v} \ge -10^{-6}$ up to \texttt{float32} rounding (empirically $\min_v(b_v + \hat{\Delta}_{\text{res},v}) \ge -1.01\times 10^{-6}$ across all 169 LOAO conditions).
 \end{itemize}
-Training details and exact loss formulation (Huber + Pearson correlation + bidirectional Plackett-Luce KL) are specified in Appendix~\ref{app:repro}.
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.86\textwidth]{../figures/fig2_theory_and_horizon_scaling.pdf}
+    \caption{\textbf{Theoretical validation and unified real-world horizon scaling ($m{=}1 \to 64$).} (a) Synthetic Plackett-Luce ($V{=}20{,}000$): Step-1 collapses at low $\tau$ while Occupancy tracks Oracle. (b) Exact \texttt{float64} cascade: pure logit-space Rank-Shadowing breaks Step-1 ($0.602$) and Truncation ($0.546$), while Occupancy reaches Oracle ($0.922$). (c) Real \textsc{CellGemma-E4B} ($N{=}215$, strictly unified \emph{Total DEG AUROC}, raw uncentered \texttt{LogRatio}): monotonic gains across all 5 splits from $m{=}1\to 32$, plus online \texttt{float32} HepG2 ($N{=}20$) saturation through $m{=}64$ ($98\%$ of gain captured by $m{=}32$).}
+    \label{fig:theory}
+\end{figure*}
 
 \section{Experimental Validation}
 \label{sec:experiments}
 
-We evaluate five tiers: (1) synthetic cascade theory; (2) flagship \textsc{CellGemma-E4B} ($N{=}215$ conditions, exact unquantized \texttt{bfloat16}); (3) true 3-assay LOAO cross-platform transfer (including $m{=}1$ vs.\ $m{=}32$ decoupling and strictly non-transductive ablations); (4) negative result on control-cell causal-LM TTA; and (5) cross-architecture generalization to \textsc{C2S-Scale-Gemma-2-2B} and \textsc{Qwen2.5-1.5B-Instruct}. All metric definitions appear in Appendix~\ref{app:repro}.
+We evaluate five tiers: synthetic theory (Sec.~\ref{sec:exp_tier1}), flagship \textsc{CellGemma-E4B} ($N{=}215$, unquantized \texttt{bfloat16}; Sec.~\ref{sec:exp_tier2}), true 3-assay LOAO (Sec.~\ref{sec:exp_tier3}), controlled TTA/\textsc{Tent} negative results (Sec.~\ref{sec:tta_neg}), and cross-architecture generalization on \textsc{C2S-Scale} ($N{=}100$) and \textsc{Qwen2.5-3B} ($N{=}500$; Sec.~\ref{sec:exp_tier5}).
 
-\subsection{Tier 1: Synthetic Theory Verification}
+\subsection{Tier 1: Synthetic Theory \& \texorpdfstring{$\gamma$}{gamma}-Discount Verification}
 \label{sec:exp_tier1}
 
-Figure~\ref{fig:theory}(a--b) validates Theorem~\ref{thm:shadow} across 40 trials ($V{=}20{,}000$, $K_{\text{true}}{=}500$ active items; exact specifications in Appendix~\ref{app:repro}):
-(a) under sharp Plackett-Luce temperatures $\tau \in \{0.10, 0.20\}$ with \texttt{fp16} probability precision, Step-1 collapses to AUROC $0.502$--$0.575$ and Truncated MC ($K{=}500$) stalls at $0.645$--$0.684$, while Occupancy ($m{=}32$) reaches $0.884$--$0.899$ (Oracle $0.900$);
-(b) in exact \texttt{float64} log-probability under a progressive autoregressive cascade ($r{=}10$ upstream drivers revealing $q{=}490$ downstream genes as drivers are emitted), at dominance $10$--$20$ Step-1 plateaus at $0.602$ and Truncation ($K{=}200$) at $0.546$, while Greedy Occupancy ($m{=}16, 32$) reaches exact Oracle ($0.922$). At moderate dominance ($5.0$), deterministic greedy unmasking ($0.868$) clears upstream blockers faster than stochastic MC4 ($0.672$), whereas on real stochastic biological trajectories without exact cascade separation, multi-trajectory MC($B{=}2$) averages trajectory noise (Section~\ref{sec:exp_tier2}).
-
-\begin{figure*}[t]
-    \centering
-    \includegraphics[width=0.98\textwidth]{../figures/fig2_theory_and_horizon_scaling.pdf}
-    \caption{\textbf{Theoretical validation and real-world monotonic horizon scaling across all 5 splits.} (a) Synthetic Plackett-Luce ($V{=}20{,}000$): Step-1 collapses at low $\tau$ while Occupancy ($m{=}32$) tracks the Oracle. (b) Exact \texttt{float64} cascade: pure logit-space Rank-Shadowing breaks Step-1 ($0.602$) and Truncation ($0.546$), while Occupancy ($m{=}32$) reaches Oracle ($0.922$). (c) Real \textsc{CellGemma-E4B} ($N{=}215$ conditions across all 5 splits, consistent raw uncentered \texttt{LogRatio}): strictly monotonic horizon gains from $m{=}1 \to 4 \to 8 \to 16 \to 32$.}
-    \label{fig:theory}
-\end{figure*}
-
-\subsection{Tier 2: Flagship \textsc{CellGemma-E4B} Validation (\texorpdfstring{$N{=}215$}{N=215} Conditions)}
-\label{sec:exp_tier2}
-
-We evaluate unquantized \texttt{google/cellgemma-e4b} across five standardized splits: \textbf{Norman 2019} \citep[K562 CRISPRa;][]{norman2019exploring} \texttt{both\_genes\_seen} ($N{=}36$, additive prior), \texttt{one\_gene\_seen} ($N{=}89$, cell prior), and \texttt{both\_genes\_unseen} ($N{=}10$, OOD mean-global prior); \textbf{Nadig/Replogle HepG2} \citep[CRISPRi unseen genes;][]{replogle2022mapping,nadig2025transcriptome} ($N{=}40$, cell prior); and \textbf{Nadig/Replogle Jurkat} (T-cell CRISPRi unseen genes, $N{=}40$, cell prior).
-
-\paragraph{Master Paired Wilcoxon + BH-FDR Suite (All 18 Tests).}
-Table~\ref{tab:wilcoxon} lists all 18 paired one-sided Wilcoxon tests ($m{=}32$ vs.\ $m{=}1$) with Benjamini-Hochberg correction \citep{benjamini1995controlling}.
-\textbf{All 18/18 tests are statistically significant} ($p_{\text{BH}} \le 1.95 \times 10^{-3}$, down to $3.22 \times 10^{-15}$).
-Across all $215$ conditions, raw uncentered \texttt{LogRatio} ($m{=}32$) beats Step-1 on \textbf{210/215 (97.7\%)} conditions ($+0.208$ to $+0.227$ Total-DEG AUROC).
-Crucially, because \texttt{LogRatio} at $m{=}1$ reflects step-0 sign saturation ($p_0(+) \approx 1.00$), Table~\ref{tab:wilcoxon} also reports pure logit-space \texttt{LogitDiff} (completely immune to sign saturation): \texttt{LogitDiff} wins significantly on \textbf{every split} ($+0.076\text{--}0.120$ Total DEG, $90.0\%\text{--}97.5\%$ wins; $+0.041\text{--}0.087$ Residual DEG, $77.5\%\text{--}90.0\%$ wins), proving true autoregressive Rank-Shadowing unmasking beyond sign-branch fixing.
-(Note on precision alignment: Table~\ref{tab:wilcoxon} evaluates raw uncentered occupancy from archived caches—exact \texttt{float32} \texttt{Op\_g95} on \texttt{one\_gene\_seen}/\texttt{jurkat}, and \texttt{float16}-archived probabilities on \texttt{both\_genes\_unseen}, where online \texttt{float32} reaches $0.6997$ $\text{AUC}_{\text{res}}$ and $0.8176$ $\text{AUC}_{\text{tot}}$; cohort-PMI centering in Table~\ref{tab:loao} further raises raw HepG2/Jurkat $\text{AUC}_{\text{res}}$ from $0.7385/0.6767$ to $0.8012/0.7292$.)
+Figure~\ref{fig:theory}(a--b) validates Theorem~\ref{thm:shadow} over 40 trials ($V{=}20{,}000$, $K_{\text{true}}{=}500$; Appendix~\ref{app:repro}): (a) at sharp Plackett-Luce temperatures $\tau \in \{0.10, 0.20\}$ with \texttt{fp16} probabilities, Step-1 collapses to $0.502\text{--}0.575$ and Truncated MC ($K{=}500$) stalls at $0.645\text{--}0.684$, while Occupancy ($m{=}32, \gamma{=}0.95$) achieves $0.884\text{--}0.899$ (Oracle $0.900$); (b) in exact \texttt{float64} progressive cascades ($r{=}10$ upstream drivers masking $q{=}490$ targets), at dominance $10\text{--}20$ Step-1 plateaus at $0.602$ and Truncation ($K{=}200$) at $0.546$, whereas Greedy Occupancy ($m{=}32$) hits exact Oracle ($0.922$).
+To directly verify Theorem~\ref{thm:shadow}(3)'s emitted-item trade-off at high entropy ($\tau{=}1.50, m{=}64$), undiscounted $\gamma{=}1.00$ drops $-0.0393$ AUROC below Oracle ($0.9383 \to 0.8990$) as early-emitted drivers are overtaken by unemitted background items, while $\gamma{=}0.95$ recovers to $0.9308$ and $\gamma \le 0.85$ achieves exact $0.9383$ with zero degradation (Appendix~\ref{app:ablation}).
 
 \begin{table*}[t]
 \centering
-\caption{\textbf{Complete Master Paired Wilcoxon Signed-Rank + BH-FDR Suite (all 18 tests across 215 \textsc{CellGemma-E4B} conditions)} comparing raw uncentered $m{=}32$ Occupancy vs.\ $m{=}1$ Step-1. All 18/18 tests are significant (on \texttt{both\_genes\_seen}, additive $\Delta_A+\Delta_B$ prior sub-additivity inverts residual direction, so Total DEG is evaluated).}
-\label{tab:wilcoxon}
+\caption{\textbf{Summary of Paired Wilcoxon + BH-FDR Tests ($m{=}32$ vs.\ $m{=}1$, raw uncentered) across all 215 \textsc{CellGemma-E4B} conditions.} Both \texttt{LogRatio} and sign-saturation-immune \texttt{LogitDiff} win significantly on all 5 splits (\textbf{18/18 tests sig.}; full 18-row table in Appendix~\ref{app:wilcoxon_full}).}
+\label{tab:wilcoxon_compact}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l r rrr rrr rrr@{}}
+\toprule
+& & \multicolumn{3}{c}{\textbf{Total DEG (\texttt{LogRatio})}} & \multicolumn{3}{c}{\textbf{Total DEG (\texttt{LogitDiff})}} & \multicolumn{3}{c}{\textbf{Residual DEG (\texttt{LogitDiff})}} \\
+\cmidrule(lr){3-5} \cmidrule(lr){6-8} \cmidrule(lr){9-11}
+\textbf{Dataset / Split (Cell Line, Modality)} & $N$ & $m{=}1\to 32$ & Wins & $p_{\text{BH}}$ & $m{=}1\to 32$ & Wins & $p_{\text{BH}}$ & $m{=}1\to 32$ & Wins & $p_{\text{BH}}$ \\
+\midrule
+\texttt{norman/both\_genes\_seen} (K562, CRISPRa) & 36 & $.6367\to\mathbf{.8641}$ & 36/36 & $4.37\times 10^{-11}$ & $.7603\to\mathbf{.8442}$ & 35/36 & $2.04\times 10^{-9}$ & \multicolumn{3}{c}{\textit{(additive prior inverts res.; Total eval)}} \\
+\texttt{norman/both\_genes\_unseen} (K562, OOD) & 10 & $.5792\to\mathbf{.7894}$ & 10/10 & $1.10\times 10^{-3}$ & $.6870\to\mathbf{.8069}$ & 9/10 & $1.95\times 10^{-3}$ & $.6100\to\mathbf{.6967}$ & 9/10 & $1.95\times 10^{-3}$ \\
+\texttt{norman/one\_gene\_seen} (K562, CRISPRa) & 89 & $.5966\to\mathbf{.8047}$ & 85/89 & $\mathbf{3.22\times 10^{-15}}$ & $.7053\to\mathbf{.7896}$ & 81/89 & $1.07\times 10^{-13}$ & $.6055\to\mathbf{.6664}$ & 76/89 & $6.03\times 10^{-10}$ \\
+\texttt{nadig\_hepg2/unseen\_gene} (HepG2, CRISPRi) & 40 & $.6546\to\mathbf{.8787}$ & 40/40 & $5.46\times 10^{-12}$ & $.8162\to\mathbf{.8975}$ & 39/40 & $9.82\times 10^{-12}$ & $.7016\to\mathbf{.7581}$ & 35/40 & $2.19\times 10^{-6}$ \\
+\texttt{nadig\_jurkat/unseen\_gene} (Jurkat, CRISPRi) & 40 & $.6259\to\mathbf{.8383}$ & 39/40 & $8.19\times 10^{-12}$ & $.7526\to\mathbf{.8286}$ & 36/40 & $8.54\times 10^{-9}$ & $.6273\to\mathbf{.6679}$ & 31/40 & $1.24\times 10^{-4}$ \\
+\midrule
+\textbf{Aggregate Across All Splits} & \textbf{215} & $\Delta=\mathbf{+.215}$ & \textbf{210/215 (97.7\%)} & \textbf{18/18 sig.} & $\Delta=+.084$ & 200/215 & \textbf{5/5 sig.} & $\Delta=+.057$ & 151/179 & \textbf{4/4 sig.} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\subsection{Tier 2: Flagship \textsc{CellGemma-E4B} Validation (\texorpdfstring{$N{=}215$}{N=215})}
+\label{sec:exp_tier2}
+
+We evaluate unquantized \texttt{google/cellgemma-e4b} across five splits: \textbf{Norman 2019} \citep[K562 CRISPRa;][]{norman2019exploring} \texttt{both\_\allowbreak genes\_\allowbreak seen} ($N{=}36$, additive prior), \texttt{one\_\allowbreak gene\_\allowbreak seen} ($N{=}89$, cell prior), and \texttt{both\_\allowbreak genes\_\allowbreak unseen} ($N{=}10$, OOD global prior); \textbf{Nadig/Replogle HepG2} \citep[CRISPRi;][]{replogle2022mapping,nadig2025transcriptome} ($N{=}40$); and \textbf{Nadig/Replogle Jurkat} (T-cell CRISPRi, $N{=}40$).
+
+\paragraph{18-Test Master Wilcoxon Suite, $m{=}64$ Saturation, and Real $B{=}4$ Doob Verification.}
+Table~\ref{tab:wilcoxon_compact} summarizes all 5 splits (pre-specified one-sided paired Wilcoxon + BH-FDR; full 18-row table in Appendix~\ref{app:wilcoxon_full}). \textbf{All 18/18 tests are significant} ($p_{\text{BH}} \le 1.95\times 10^{-3}$, down to $3.22\times 10^{-15}$): raw uncentered \texttt{LogRatio} ($m{=}32$) beats Step-1 on \textbf{210/215 (97.7\%)} conditions ($+0.208\text{--}0.227$ Total DEG), while sign-saturation-immune \texttt{LogitDiff} wins on every split ($+0.076\text{--}0.120$ Total, $+0.041\text{--}0.087$ Residual), confirming true Rank-Shadowing unmasking.
+On HepG2 ($N{=}20$, exact online \texttt{float32}; Figure~\ref{fig:theory}c), extending $m$ to $64$ saturates monotonically without degradation: Total DEG rises $0.7111 \to 0.8788 \to 0.8905 \to 0.8995 \to 0.9072\,(m{=}32) \to 0.9111\,(m{=}64)$ ($98.0\%$ of gain by $m{=}32$; Residual DEG $0.6274 \to 0.7375 \to 0.7405$).
+On the same $N{=}20$ conditions ($V{=}18{,}149$), $B{=}4$ stochastic rollouts at official $T{=}0.7$ (exact Proposition~\ref{prop:rb} unbiasedness holds at $T{=}1.0$) yield mean $\operatorname{Var}(\hat{O}_{32}) / \operatorname{Var}(\hat{I}_{32}) = \mathbf{0.4502}$ (\textbf{2.22$\times$ variance reduction}), with \textbf{83.14\%} of sampled genes satisfying $\operatorname{Var}(\hat{O}_{32}) < \operatorname{Var}(\hat{I}_{32})$ (remaining $16.86\%$ matching Proposition~\ref{prop:rb}(ii)); Total-DEG AUROC rises from $0.9072$ to $\mathbf{0.9133}$, with a slight Residual-DEG dip ($0.7375{\to}0.7368$, $\text{PR}_{\text{res}}$ $0.2462{\to}0.2420$).
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Apples-to-apples head-to-head vs.\ Official \textsc{CellGemma} Multi-Draw ($M{=}4$), Greedy ($T{=}0$), Matched-Compute (256t), and $M{=}1$} on deterministic slices of HepG2 ($N{=}10, 15, 20$) and Jurkat ($N{=}5$). Speedups are consistently normalized per block ($1.0\times$ = Official $M{=}4$ in block~1; $1.0\times$ = Official $M{=}1$ in blocks~2--3). All Ours LOAO rows use fixed pre-projection \texttt{+SN} with \emph{zero} target-assay readout labels.}
+\label{tab:official_h2h}
+\scriptsize
+\setlength{\tabcolsep}{3.8pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l r r r r r r r r r@{}}
+\toprule
+\textbf{Benchmark \& Method} & \textbf{Time (s)} & \textbf{Speedup} & \textbf{WS\%} & $P_\Delta$ & $r^2@20$ & $r^2@100$ & $\text{AUC}_{\text{tot}}$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Nadig HepG2 Matched-$N{=}10$ (Speedup vs.\ Official $M{=}4 = 1.0\times$)}} \\
+Prior Only / Off.\ 256t ($53.1$\,s) & --- / 53.1 & --- / $15.3\times$ & --- / 34.2 & .5457 / .5628 & .6016 / .6782 & .5859 / .6409 & .8643 / .8865 & .5000 / .5595 & .0055 / .1167 \\
+Official $M{=}1$ ($T{=}0.7$) / Greedy ($T{=}0$) & 192.3 / 214.6 & $4.2\times$ / $3.8\times$ & 27.9 / 29.4 & .5605 / .5597 & .6317 / .6093 & .6090 / .5984 & .8836 / .8792 & .6257 / .6099 & .1583 / .1761 \\
+Official Multi-Draw $M{=}4$ (+MLP) & 814.7 & $1.0\times$ & 29.2 & 0.5890 & 0.7092 & 0.6825 & 0.9084 & 0.6568 & 0.2032 \\
+Official Multi-Draw $M{=}4$ + SignClamp & 814.7 & $1.0\times$ & --- & 0.6266 & 0.7323 & 0.7215 & 0.9326 & 0.7204 & 0.2396 \\
+Ours Zero-Shot Occ ($m{=}32$, no MLP) & \textbf{36.8} & $\mathbf{22.1\times}$ & --- & 0.6219 & 0.6653 & 0.6981 & 0.9212 & 0.8486 & 0.2671 \\
+Ours LOAO No-FiLM / FiLM (+SN, \textit{0 HepG2}) & \textbf{36.8} & $\mathbf{22.1\times}$ & --- & .6426 / .6419 & .6907 / .6953 & .7132 / .7129 & .9309 / .9294 & .8928 / .8916 & .3171 / \textbf{.3197} \\
+\textbf{Ours OOF In-Domain (other 30 HepG2)} & \textbf{36.8} & $\mathbf{22.1\times}$ & --- & \textbf{0.6921} & \textbf{0.7597} & \textbf{0.8084} & \textbf{0.9618} & \textbf{0.8951} & 0.3157 \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Nadig HepG2 Expanded ($N{=}15$ Greedy; $N{=}20$ 256t \& $M{=}1$; Speedup vs.\ Official $M{=}1 = 1.0\times$)}} \\
+Official Greedy ($T{=}0$, $N{=}15$) vs.\ \textbf{Ours LOAO +SN} & 206.2 / \textbf{36.8} & $0.9\times$ / $\mathbf{5.2\times}$ & 26.5 & .5899 / \textbf{.6587} & .6496 / \textbf{.7105} & .6414 / \textbf{.7410} & .8960 / \textbf{.9353} & .5854 / \textbf{.8096} & .1548 / \textbf{.2637} \\
+Official 256t ($N{=}20$) / $M{=}1$ ($N{=}20$) & 53.1 / 190.0 & $3.6\times$ / $1.0\times$ & 33.4 / 27.9 & .5983 / .5832 & .7256 / .7029 & .6814 / .6538 & .8957 / .8935 & .5512 / .5989 & .1116 / .1399 \\
+\textbf{Ours LOAO No-FiLM / FiLM (+SN, $N{=}20$)} & \textbf{36.8} & $\mathbf{5.2\times}$ & --- & \textbf{.6530} / .6520 & .7403 / \textbf{.7449} & \textbf{.7461} / .7448 & \textbf{.9307} / .9292 & \textbf{.8106} / .8078 & .2544 / \textbf{.2577} \\
+\midrule
+\multicolumn{10}{@{}l}{\textit{Nadig Jurkat T-Cell Matched-$N{=}5$ (Official avg 1,211 toks, 28.4\% Wrong-Sign; Speedup vs.\ $M{=}1 = 1.0\times$)}} \\
+Official $M{=}1$ (+MLP) / +SignClamp & 191.0 & $1.0\times$ & 28.4 & .3976 / .4306 & .4544 / .4978 & --- / --- & .8277 / .8580 & .5785 / .6098 & .1265 / .1498 \\
+Ours ZS Occ / \textbf{LOAO FiLM (+SN, \textit{0 Jurkat})} & \textbf{36.7} & $\mathbf{5.2\times}$ & --- & .4440 / \textbf{.4527} & .5524 / \textbf{.5630} & \textbf{.5587} / .5548 & .8669 / \textbf{.8677} & \textbf{.7460} / .7219 & .1998 / \textbf{.2079} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.86\textwidth]{../figures/fig3_pareto_official_2048t.pdf}
+    \caption{\textbf{Pareto dominance over Official Multi-Draw ($M{=}4$), Greedy ($T{=}0$), $M{=}1$, and Matched-Compute (256t).} (a) HepG2 $N{=}10$: \textbf{22.1$\times$ faster than $M{=}4$} ($36.8$\,s vs.\ $814.7$\,s) while outperforming $M{=}4$ (two-sided $p{=}3.91\times 10^{-3}$) and \texttt{M=4+SignClamp}. (b) Strictly matched HepG2 $N{=}15$ comparison across all five methods.}
+    \label{fig:pareto}
+\end{figure*}
+
+\paragraph{Head-to-Head vs.\ Official Multi-Draw ($M{=}4$), Greedy ($T{=}0$), \& Matched-Compute (256t).}
+Table~\ref{tab:official_h2h} and Figure~\ref{fig:pareto} compare against stronger official decoding on deterministic leading slices of HepG2 ($N{=}10, 15, 20$) and Jurkat ($N{=}5$; all tests below are two-sided Wilcoxon):
+\begin{itemize}[leftmargin=*,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{Multi-Draw $M{=}4$ (HepG2 $N{=}10$):} Averaging $M{=}4$ 2,048-token draws ($814.7$\,s, $22.1\times$ slower) raises $P_\Delta$ to $0.5890$ yet retains $29.2\%$ wrong-sign errors. Even \emph{Zero-Shot Occupancy} ($36.8$\,s, no MLP) beats $M{=}4$ ($9/10$ $P_\Delta$, $p{=}9.77\times 10^{-3}$; $10/10$ $\text{AUC}_{\text{res}}$, $p{=}1.95\times 10^{-3}$), while \textbf{LOAO +SN} (\emph{zero} HepG2 labels) wins $9/10$ $P_\Delta$ ($p{=}3.91\times 10^{-3}$), $10/10$ $\text{AUC}_{\text{res}}$ ($p{=}1.95\times 10^{-3}$), and $9/10$ $\text{PR}_{\text{res}}$ ($+56\%$, $p{=}3.91\times 10^{-3}$), beating even \texttt{M=4+SignClamp} at \textbf{22.1$\times$ speedup}.
+    \item \textbf{Greedy ($T{=}0$, $N{=}15$) Proves Structural Wrong-Sign Drift:} Greedy 2,048t ($206.2$\,s, avg $1{,}459$ toks) \emph{still} emits $26.5\%$ wrong signs ($29.4\%$ on $N{=}10$), proving drift is structural rather than $T{=}0.7$ sampling noise; LOAO \texttt{+SN} wins \textbf{15/15} $P_\Delta$ ($p{=}6.10\times 10^{-5}$) and \textbf{14/15} $\text{AUC}_{\text{res}}$ ($p{=}2.62\times 10^{-3}$).
+    \item \textbf{Matched-Compute (256t) \& $M{=}1$ ($N{=}20$):} Official 256t ($53.1$\,s, $1.44\times$ slower) suffers $33.4\%$ wrong signs and severe truncation ($\text{AUC}_{\text{res}}{=}0.5512$); LOAO \texttt{+SN} beats 256t ($18/20$ $P_\Delta$, $p{=}8.20\times 10^{-5}$) and $M{=}1$ ($19/20$, $p{=}3.81\times 10^{-6}$). Symmetric gains hold on Jurkat $N{=}5$ ($5.2\times$ faster) and Norman OOD $N{=}10$ ($48.7\%$ wrong signs; online \texttt{fp32} ZS Occ lifts $\text{AUC}_{\text{res}}$ $0.5306 \to \mathbf{0.6997}$, $\text{PR}_{\text{res}}$ $0.0519 \to \mathbf{0.1033}$).
+\end{itemize}
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{True 3-Assay LOAO zero-shot transfer (3-seed per-assay mean, exact pre-projection \texttt{ScaleNorm}, $\min_v(b_v+\hat{\Delta}_{\text{res},v})\ge -1.01\times 10^{-6}$)} vs.\ non-ASFM baselines (4-fold CV), Step-1 Module~2, and non-transductive (\texttt{no PMI}) inference. Rightmost columns report true $N{=}169$-weighted 3-seed-mean $\Delta P_\Delta$ alongside two-sided Wilcoxon tests on 3-seed prediction-averaged ensembles (\texttt{ens3}); full \texttt{Raw} and $\Delta_{\text{prior}}\equiv 0$ tables in Appendix~\ref{app:loao_full}.}
+\label{tab:loao}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l rrr rrr rrr rrr@{}}
+\toprule
+& \multicolumn{3}{c}{\textbf{Norman K562 ($N{=}89$, CRISPRa)}} & \multicolumn{3}{c}{\textbf{Nadig HepG2 ($N{=}40$, CRISPRi)}} & \multicolumn{3}{c}{\textbf{Nadig Jurkat ($N{=}40$, CRISPRi)}} & \multicolumn{3}{c}{\textbf{Pooled $N{=}169$ (\texttt{ens3} 2-Sided Wilc.)}} \\
+\cmidrule(lr){2-4} \cmidrule(lr){5-7} \cmidrule(lr){8-10} \cmidrule(lr){11-13}
+\textbf{Method} & $P_\Delta$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ & $P_\Delta$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ & $P_\Delta$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ & \textbf{Mean $\Delta P_\Delta$} & \textbf{Wins} & $p$ \\
+\midrule
+Prior Only (Mean Shift) & 0.5421 & 0.5000 & 0.0055 & 0.6063 & 0.5000 & 0.0055 & 0.4422 & 0.5000 & 0.0055 & --- & --- & --- \\
+Non-ASFM: Train-Mean Res.\ (4-fold) & 0.5532 & 0.5914 & 0.0842 & 0.6081 & 0.6002 & 0.1296 & 0.4602 & 0.6592 & 0.0849 & $+.0105$ & --- & --- \\
+Non-ASFM: Ctrl-PCA Ridge (4-fold) & 0.5457 & 0.5804 & 0.0758 & 0.5879 & 0.5338 & 0.0861 & 0.4346 & 0.6216 & 0.0655 & $-.0043$ & --- & --- \\
+Zero-Shot Occ ($m{=}32$, no MLP) & 0.5617 & 0.6648 & 0.1472 & 0.6596 & 0.8021 & 0.2420 & 0.4873 & \textbf{0.7307} & 0.1559 & $+.0336$ & --- & --- \\
+LOAO FiLM (+SN) w/ \textbf{Step-1 ($m{=}1$)} & 0.5525 & 0.6046 & 0.1045 & 0.6514 & 0.7400 & 0.1945 & 0.4847 & 0.6814 & 0.1370 & $+.0262$ & --- & --- \\
+\textbf{LOAO No-FiLM (+SN)} [fixed] & 0.5651 & 0.6688 & 0.1554 & \textbf{0.6710} & \textbf{0.8170} & 0.2640 & 0.4976 & 0.7271 & 0.1731 & $+.0405$ & 128/169 & $3.65\times 10^{-16}$ \\
+\textbf{LOAO FiLM (+SN)} [fixed] & 0.5658 & \textbf{0.6738} & \textbf{0.1576} & 0.6690 & 0.8105 & \textbf{0.2662} & \textbf{0.4993} & 0.7283 & \textbf{0.1744} & $\mathbf{+.0408}$ & 128/169 & $4.27\times 10^{-16}$ \\
+LOAO No-FiLM (+SN, \textit{no PMI}) & 0.5674 & 0.6706 & 0.1519 & 0.6659 & 0.7682 & 0.2636 & 0.4949 & 0.6956 & 0.1650 & $+.0399$ & 135/169 & $1.03\times 10^{-18}$ \\
+LOAO FiLM (+SN, \textit{no PMI}) & \textbf{0.5684} & 0.6723 & 0.1565 & 0.6687 & 0.7738 & 0.2644 & 0.4975 & 0.6918 & 0.1657 & $+.0417$ & 140/169$^\dagger$ & $4.92\times 10^{-16\dagger}$ \\
+\midrule
+\textit{In-Domain 4-Fold CV Oracle} & \textit{0.5574} & \textit{0.6824} & \textit{0.1639} & \textit{0.6801} & \textit{0.8171} & \textit{0.2620} & \textit{0.4860} & \textit{0.7242} & \textit{0.1616} & \multicolumn{3}{l}{\textit{$^\dagger$FiLM vs.\ No-FiLM under \texttt{no PMI}}} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.86\textwidth]{../figures/fig4_loao_3assay_and_tta_negative.pdf}
+    \caption{\textbf{Fixed-protocol 3-Assay LOAO vs.\ Valid-Anchor TTA and Output-Side \textsc{Tent} negative result.} (a) Fixed \texttt{+Pre-Projection ScaleNorm} vs.\ \texttt{Ctrl-PCA Ridge} and In-Domain CV Oracles (crimson dashed). (b) Grouped bar chart ($N{=}20$ OOD, valid anchor $\text{AUC}_{\text{res}}{=}0.921$): \texttt{Source:} TTA gives zero gain; \textsc{Tent} cuts entropy $86\text{--}97\%$ yet significantly hurts OOD accuracy ($^* p < 0.04$).}
+    \label{fig:loao}
+\end{figure*}
+
+\subsection{Tier 3: True 3-Assay LOAO, Non-ASFM Baselines, and Zero-Prior Transfer}
+\label{sec:exp_tier3}
+
+Across all three \texttt{prior\_mode="cell"} assays---Norman K562 ($N{=}89$, CRISPRa), Nadig HepG2 ($N{=}40$, CRISPRi), and Nadig Jurkat ($N{=}40$, T-cell CRISPRi)---we run true multi-source LOAO (train on 2 assays, evaluate zero-shot on the 3rd; 3 seeds) using pre-projection \texttt{ScaleNorm} ($\min_v(b_v + \hat{\Delta}_{\text{res},v}) \ge -1.01\times 10^{-6}$ across all 169 conditions).
+Table~\ref{tab:loao} and Figure~\ref{fig:loao}(a) compare against two non-ASFM 4-fold CV baselines (\texttt{Train-Mean Residual} and \texttt{Control-PCA Ridge}), Step-1 ($m{=}1$) Module~2, and strictly non-transductive single-sample inference (\texttt{no PMI}; full \texttt{Raw}, inner-CV $\kappa$, and $\Delta_{\text{prior}}\equiv 0$ tables in Appendix~\ref{app:loao_full}).
+
+Four findings emerge (all pooled Wilcoxon tests are two-sided on \texttt{ens3}):
+(1) \textbf{Beating Non-ASFM Linear Baselines \& $m{=}1$:} In-domain \texttt{Ctrl-PCA Ridge} trails Prior on HepG2/Jurkat and \texttt{Train-Mean} stalls at $\text{PR}_{\text{res}}{=}0.084\text{--}0.130$, whereas zero-shot \texttt{LOAO +SN} lifts $\text{PR}_{\text{res}}$ to $0.155\text{--}0.266$ ($168/169$, $p{=}1.81\times 10^{-29}$), beats In-Domain CV Oracles on $P_\Delta$ on 2/3 assays (Norman $0.5658 > 0.5574$; Jurkat $0.4993 > 0.4860$), and beats $m{=}1$ Module~2 on $139/169$ ($+0.0133$ \texttt{ens3} $P_\Delta$, $p{=}1.28\times 10^{-17}$; $+0.0626$ $\text{AUC}_{\text{res}}$, $p{=}6.88\times 10^{-16}$; $+0.0540$ $\text{PR}_{\text{res}}$, $p{=}9.45\times 10^{-22}$).
+(2) \textbf{FiLM vs.\ Cohort-PMI:} Under \textbf{strictly non-transductive single-sample inference (\texttt{no PMI})}, FiLM beats \texttt{No-FiLM} on \textbf{3/3 cell lines} ($140/169$ $P_\Delta$, $p{=}4.92\times 10^{-16}$; $123/169$ $r^2@20$, $p{=}7.33\times 10^{-11}$; $105/169$ $\text{PR}_{\text{res}}$, $p{=}3.26\times 10^{-6}$) by absorbing assay shift from unlabeled controls. With cohort-PMI enabled, PMI absorbs part of that shift so \texttt{No-FiLM +SN} and \texttt{FiLM +SN} tie closely on $P_\Delta$ ($+0.0004$, $p{=}0.071$; variable across single seeds) while FiLM retains significant ranking gains ($r^2@20$ $p{=}2.32\times 10^{-3}$; $\text{PR}_{\text{res}}$ $p{=}6.62\times 10^{-5}$).
+(3) \textbf{True Zero-Prior ($\Delta_{\text{prior}} \equiv 0$):} Removing $\Delta_{\text{prior}}$ entirely (Prior $P_\Delta{=}0, \text{AUC}{=}0.50$), our control-scale fallback still recovers strong zero-shot signal: \texttt{No-FiLM +SN} reaches $P_\Delta{=}0.1940$ ($\text{AUC}{=}0.6368$) on Norman, $0.3501$ ($\text{AUC}{=}0.7833, \text{PR}{=}0.2565 = 47\times$ random) on HepG2, and $0.3380$ ($\text{AUC}{=}0.7847, \text{PR}{=}0.2261 = 41\times$ random) on Jurkat. Transparently, under zero-prior, \texttt{FiLM} helps on Norman ($0.2189, \text{AUC}{=}0.6527$) but \emph{degrades} HepG2 ($0.2914$) and Jurkat ($0.3178$) relative to \texttt{No-FiLM}, reflecting 2-domain conditioning overfitting when prior features are zeroed out (Appendix~\ref{app:loao_full}).
+(4) \textbf{Inner-CV $\kappa$:} Source-only inner CV (zero target peeking) selects $\kappa{=}0.35$ on HepG2 and plateaus across $0.35\text{--}0.55$ on Norman/Jurkat (Appendix~\ref{app:loao_full}).
+
+\begin{table*}[t]
+\centering
+\caption{\textbf{Cross-architecture validation} on \textsc{C2S-Scale-Gemma-2-2B} ($N{=}100, G{=}561$) and BPE-aligned \textsc{Qwen2.5-3B-Instruct} XMLC (GoEmotions $N{=}300$, EUR-LEX-50 $N{=}200$). \texttt{IS-Surv ($B{=}4$)} validates Proposition~\ref{prop:survival} ($H \sim q$); Yes/No ($O(L)$, $N{=}60/50$) marks the $V$-scaling crossover. All Wilcoxon tests are two-sided.}
+\label{tab:tier5}
+\scriptsize
+\setlength{\tabcolsep}{3.6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l l r r r r l@{}}
+\toprule
+\textbf{Model / Benchmark} & \textbf{Method} & \textbf{Time (s)} & \textbf{AUROC} & \textbf{AUPRC} & \textbf{$\rho$ / NDCG@5} & \textbf{Two-Sided Wilcoxon} \\
+\midrule
+\textsc{C2S-Scale} & Sampling $M{=}1$ / Multi-Draw $M{=}4$ & 10.0 / 37.5 & .5028 / .5041 & .2717 / .2737 & $\rho=.0619$ / $.0794$ & \textit{Ours beats $M{=}4$: 100/100} \\
+(Gemma-2 2B, & Greedy 256t / Step-1 ($m{=}1$) & 15.5 / 0.6 & .5033 / .6553 & .2723 / .3684 & $\rho=.0739$ / $.2056$ & \textit{Ours beats Greedy: 100/100} \\
+$N{=}100, G{=}561$) & \textbf{Ours Occ ($m{=}32$, 13.8$\times$ vs.\ $M{=}4$)} & \textbf{2.71} & \textbf{0.7559} & \textbf{0.4570} & $\mathbf{\rho=0.4165}$ & $\mathbf{p=3.90\times 10^{-18}}$ \textbf{(all pairs)} \\
+\midrule
+\textsc{Qwen2.5-3B} & Step-1 ($m{=}1$) / Raw Occ ($m{=}8$) & 0.4 / 1.57 & .5379 / .5721 & .2511 / .2554 & .2202 / .2475 & \textit{Raw drops post-EOS} \\
+GoEmotions & Multi-Draw Sampling ($M{=}8$) & 5.96 & 0.5671 & 0.2477 & 0.2556 & \textit{IS-Surv beats $M{=}8$ on 3/3} \\
+($L{=}28, N{=}300$) & Greedy Surv ($m{=}8$, $3.8\times$ vs.\ $M{=}8$) & \textbf{1.57} & 0.5873 & \textbf{0.2892} & 0.2782 & \textit{vs.\ Raw $m{=}8$: PR $p{=}1.46\times 10^{-5}$} \\
+& \textbf{IS-Surv ($H\sim q, B{=}4, m{=}8$, Prop.\ 2)} & 6.28 & \textbf{0.5979} & 0.2878 & \textbf{0.2824} & \textit{vs.\ $M{=}8$: PR $p{=}7.71\times 10^{-15}$} \\
+& \textit{Per-Label Yes/No ($O(L)$, $N{=}60$)} & \textit{3.22} & \textit{0.8339} & \textit{0.5475} & \textit{0.5946} & \textit{Affordable only at small $L{=}28$} \\
+\midrule
+\textsc{Qwen2.5-3B} & Step-1 ($m{=}1$) / Multi-Draw ($M{=}8$) & 0.6 / 18.07 & .6471 / .6259 & .2657 / .2905 & .2405 / .3112 & \textit{Surv $6.3\times$ faster than $M{=}8$} \\
+EUR-LEX-50 & Per-Label Yes/No ($O(L)$, $N{=}50$) & 21.55 & 0.5226 & 0.1520 & 0.1171 & \textit{7.3$\times$ slower \& loses contrast} \\
+($L{=}50, N{=}200$) & Greedy Surv ($m{=}8$, $6.3\times$ vs.\ $M{=}8$) & \textbf{2.86} & \textbf{0.6765} & 0.3264 & 0.3139 & \textit{vs.\ $M{=}8$: PR $p{=}8.79\times 10^{-30}$} \\
+& \textbf{IS-Surv ($H\sim q, B{=}4, m{=}8$, Prop.\ 2)} & 11.68 & 0.6756 & \textbf{0.3282} & \textbf{0.3162} & \textit{vs.\ Step-1: NDCG $p{=}1.22\times 10^{-5}$} \\
+\bottomrule
+\end{tabular}}
+\end{table*}
+
+\begin{figure*}[t]
+    \centering
+    \includegraphics[width=0.86\textwidth]{../figures/fig5_cross_arch_and_sensitivity.pdf}
+    \caption{\textbf{Cross-architecture generalization and sensitivity.} (a) \textsc{C2S-Scale} ($N{=}100$): Occupancy beats Greedy 256t and $M{=}4$ ($13.8\times$ slower) on 100/100 cells ($p{=}3.90\times 10^{-18}$). (b) \textsc{Qwen2.5-3B} XMLC ($N{=}500$): Survival prevents GoEmotions post-EOS collapse ($+0.034$ AUPRC, $p{=}1.5\times 10^{-5}$) and IS-Surv ($B{=}4$, stars) beats $M{=}8$ (dotted). (c) Bayesian $\varepsilon$-shrinkage across all 4 splits ($N{=}179$).}
+    \label{fig:tier5}
+\end{figure*}
+
+\subsection{Tier 4 (Negative Result): Input-Side TTA and Output-Side \textsc{Tent} Both Fail}
+\label{sec:tta_neg}
+
+We tested gradient-based TTA \citep[TTT/Tent;][]{sun2020ttt,wang2021tent} across $N{=}20$ OOD conditions (\texttt{norman/\allowbreak both\_\allowbreak genes\_\allowbreak unseen} $N{=}10$, \texttt{nadig\_\allowbreak hepg2/\allowbreak unseen\_\allowbreak gene} $N{=}10$) monitored with a valid disjoint anchor (\texttt{nadig\_hepg2} idx 70: $\text{AUC}_{\text{tot}}{=}0.9341$, $\text{AUC}_{\text{res}}{=}0.9214$), comparing top-2-layer Attention updates on unlabeled \texttt{Source:} sequences (\texttt{Src-Attn-6/12}) against output-side \textbf{\textsc{Tent} entropy minimization} over the active $V$-gene distribution (\texttt{Tent-Attn-6}, \texttt{Tent-Norm-6}; Figure~\ref{fig:loao}b, Appendix~\ref{app:tta_full}).
+Input-side \texttt{Source:} TTA gives zero OOD gain ($\Delta \text{AUC}_{\text{res}} \in [-0.0009, +0.0004]$, all two-sided $p \ge 0.084$; CE $23.77$ nats confirms masked prompt loss).
+Output-side \textsc{Tent} slashes entropy by \textbf{86\%--97\%} ($4.42{\to}0.33$ on Norman; $4.39{\to}0.13$ nats on HepG2; anchor drift $\le 0.0036$), yet \textbf{significantly degrades OOD accuracy} on Norman \texttt{Tent-Norm-6} ($-0.0128$, $p{=}0.0371$) and HepG2 \texttt{Tent-Attn-6} ($-0.0119$, $p{=}0.0273$; HepG2 \texttt{Tent-Norm-6} shows a non-significant $+0.0054$ shift, $4/10$ wins, $p{=}0.846$).
+By Theorem~\ref{thm:shadow}, entropy minimization over a 20K set sharpens softmax onto top modes, \emph{re-inducing Rank-Shadowing} and erasing tail mass.
+
+\subsection{Tier 5: Full-Scale Cross-Architecture Generalization}
+\label{sec:exp_tier5}
+
+We evaluate Module~1 on two independent architectures lacking Gemma~4 PLEs and signed tokens (Table~\ref{tab:tier5}, Figure~\ref{fig:tier5}a--b; all Wilcoxon tests two-sided):
+\begin{itemize}[leftmargin=*,itemsep=0.5pt,topsep=1pt]
+    \item \textbf{\textsc{C2S-Scale-Gemma-2-2B} ($N{=}100$, $G{=}561$ single-token genes; \citealp{rizvi2025c2s,gemma2024gemma2}):} Occupancy ($m{=}32$, $2.71$\,s/cell) rises monotonically from Step-1 ($\text{AUC}{=}0.6553$, $\rho{=}0.2056$) to \textbf{AUROC $0.7559$, AUPRC $0.4570$, $\rho{=}0.4165$}---beating $M{=}1$ ($\rho{=}0.0619$), \textbf{Greedy 256t} ($15.53$\,s, $5.7\times$ slower, $\rho{=}0.0739$), and \textbf{Multi-Draw $M{=}4$} ($37.50$\,s, \textbf{13.8$\times$ slower}, $\rho{=}0.0794$) on \textbf{100/100 cells ($p{=}3.90\times 10^{-18}$)}. (A LOO cell-type mean reaches $\rho{=}0.9808$, as C2S tests expression-rank decoding rather than perturbation residuals.)
+    \item \textbf{BPE-Aligned \textsc{Qwen2.5-3B-Instruct} XMLC ($N{=}500$; \citealp{qwen2025qwen25}):} Using uniform 1-char space-prefixed codes (\texttt{' A'}, \dots) so every step $t \ge 0$ reads aligned tokens, we benchmark \textbf{GoEmotions} \citep[$L{=}28, N{=}300$;][]{demszky2020goemotions} and \textbf{EUR-LEX-50} \citep[$L{=}50, N{=}200$;][]{chalkidis2019large} against Step-1, $M{=}8$, $O(L)$ \texttt{Yes/No} ($N{=}50\text{--}60$), and exact Importance-Sampled Survival ($H\sim q, B{=}4$; Proposition~\ref{prop:survival}).
+    On GoEmotions (avg $2.08$ labels), raw occupancy collapses past EOS ($m{=}2{\to}8$: PR $0.2865{\to}0.2554$), whereas \textbf{Greedy Surv ($3.8\times$ faster than $M{=}8$)} prevents collapse ($0.2892$, $p{=}1.46\times 10^{-5}$) and \textbf{IS-Surv ($B{=}4$)} wins across all three metrics ($\text{AUC}{=}0.5979$, $\text{PR}{=}0.2878$, $\text{NDCG@5}{=}0.2824$), beating $M{=}8$ on every metric ($p \le 2.73\times 10^{-2}$, PR $p{=}7.71\times 10^{-15}$).
+    On EUR-LEX-50 (avg $4.63$ labels, closer to $m{=}8$), \textbf{Greedy Surv ($6.3\times$ faster)} and \textbf{IS-Surv ($B{=}4$)} match \texttt{Raw} ($p \ge 0.11$) while strongly beating Step-1 ($0.6765/0.3282/0.3162$; $+31.5\%$ NDCG@5, $p{=}1.22\times 10^{-5}$) and $M{=}8$ on AUROC/AUPRC (PR $180/200$, $p{=}8.79\times 10^{-30}$; NDCG@5 tied, $p{=}0.27$).
+    Comparing against $O(V)$ \textbf{Yes/No} exposes the $V$-scaling crossover: accurate at tiny $L{=}28$ ($3.22$\,s, $0.8339$), by $L{=}50$ Yes/No is \textbf{7.3$\times$ slower} ($21.55$\,s) and collapses ($0.5226/0.1520/0.1171$) without listwise contrast---and is intractable at $V{=}18{,}200$ genes.
+\end{itemize}
+
+\subsection{Hyperparameter Sensitivity \& Small-Cohort PMI}
+\label{sec:ablation}
+
+Across all 4 residual \textsc{CellGemma} splits ($N{=}179$; Figure~\ref{fig:tier5}c, Appendix~\ref{app:ablation}), $\gamma{=}0.95$ attains the exact $\text{PR}_{\text{res}}$ peak on \textbf{4/4 datasets}, while $\varepsilon \in [10^{-8}, 10^{-4}]$ varies $\text{AUC}_{\text{res}}$ by $<0.002$ and lifts $\text{PR}_{\text{res}}$ over $\varepsilon{=}10^{-12}$ by $+2\%\text{--}32\%$.
+\textbf{PMI Guideline:} Cohort-PMI improves Residual DEG on diverse screens ($N{=}40$: HepG2 $0.7421{\to}0.8012$, Jurkat $0.6767{\to}0.7292$), but strips shared signal on Total DEG and \emph{fails on small cohorts} (\texttt{norman/\allowbreak both\_\allowbreak genes\_\allowbreak unseen} $N{=}10$: $\text{AUC}_{\text{res}}$ $0.6726{\to}0.5459$, $\text{AUC}_{\text{tot}}$ $0.7891{\to}0.5530$; Appendix~\ref{app:loao_full}). Use \texttt{no PMI} for small ($N{<}30$) or single-sample deployments.
+
+\section{Related Work}
+\label{sec:related}
+
+Single-cell perturbation models span GNNs \citep[GEARS;][]{roohani2024predicting} and autoregressive models \citep[\textsc{C2S-Scale}, \textsc{CellGemma};][]{rizvi2025c2s,cellgemma2026}, alongside benchmarks where simple linear baselines compete \citep{ahlmann2025deep}; we show lossy discrete decoding explains much of that gap, while occupancy de-quantization decisively beats mean-shift and Control-PCA Ridge.
+For LLM decoding, \textsc{FIRST} \citep{reddy2024first} uses Step-1 logits ($m{=}1$); we generalize to $m{>}1$ with Rank-Shadowing bounds, Doob-compensator variance analysis, $\operatorname{Beta}(\varepsilon,\varepsilon)$ shrinkage, and unbiased survival weighting. Module~2 builds on Deep Sets \citep{zaheer2017deepsets} and FiLM \citep{perez2018film}.
+
+\section{Conclusion and Limitations}
+\label{sec:conclusion}
+
+We diagnosed three ASFM inference failures and introduced Short-Step Token-Occupancy De-Quantization plus a Universal Residual Readout with pre-projection \texttt{ScaleNorm} and Control-Set FiLM. Across synthetic theory, $215$ \textsc{CellGemma-E4B} conditions, \textsc{C2S-Scale} ($N{=}100$), and \textsc{Qwen2.5-3B} XMLC ($N{=}500$), our framework achieves consistent gains at $5.2\times\text{--}22.1\times$ speedups while explaining why input-side TTA and output-side \textsc{Tent} fail on OOD sets.
+
+\paragraph{Limitations.}
+(1) \emph{Single-Token Items:} Direct occupancy assumes single-token items (exact in \textsc{CellGemma} and aligned XMLC; $G{=}561$ genes in \textsc{C2S-Scale}); prefix-trie scoring is a natural extension.
+(2) \emph{Domain Count:} LOAO folds use $N_{\text{train\_domains}}{=}2$ source assays; scaling FiLM to $10+$ assays (e.g., SciPlex3) remains future work.
+(3) \emph{Large-$M$ Budget:} Official comparisons reach $M{=}4$ ($814.7$\,s) on HepG2 ($N{=}10$) and $N{=}20$ for $M{=}1$/256t; full-$N$ $M{=}16$ ($\sim 190$ T4 GPU-h) exceeds our budget, though $M{=}4$ already plateaus under $29.2\%$ wrong-sign drift.
+
+\clearpage
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\clearpage
+\appendix
+\onecolumn
+
+\section{Formal Proofs}
+\label{app:proofs}
+
+\subsection{Proof of Theorem~\ref{thm:shadow}}
+\begin{proof}
+\textbf{(1) Truncation Support Loss.} Any $K$-step discrete rollout produces a set $\hat{S}_K$ with $|\hat{S}_K| \le K$, leaving $\mathcal{U} = \mathcal{V} \setminus \hat{S}_K$ of size $|\mathcal{U}| = V - |\hat{S}_K| \ge V - K$ tied at identical unvisited score. Any unvisited active item $v \notin \hat{S}_K$ incurs zero recall within $\hat{S}_K$, and every unvisited pair $(v, w) \in (\mathcal{V}_{\text{active}} \cap \mathcal{U}) \times (\mathcal{V}_{\text{bg}} \cap \mathcal{U})$ ties, contributing exactly $0.5$ to pairwise AUROC.
+
+\textbf{(2) Step-1 Shadowing Collapse.} At $t=0$, $\mathcal{V}_{\text{up}} \setminus Y_{0:-1} = \mathcal{V}_{\text{up}}$, so $z_0(v) = u(v) - \lambda r$ for every $v \in \mathcal{V}_{\text{down}}$ whereas $z_0(w) = u(w)$ for every $w \in \mathcal{V}_{\text{bg}}$. Under $\lambda r > \max_{v \in \mathcal{V}_{\text{down}}} u(v) - \min_{w \in \mathcal{V}_{\text{bg}}} u(w)$, we have $z_0(v) < z_0(w)$ for all $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$, yielding $\operatorname{AUROC}_{\text{Step-1}}(\mathcal{V}_{\text{down}}, \mathcal{V}_{\text{bg}}) = 0$. Since at most the $r$ upstream drivers outrank $\mathcal{V}_{\text{bg}}$, overall active-vs-background AUROC over $\mathcal{V}_{\text{up}} \cup \mathcal{V}_{\text{down}}$ is at most $\frac{r}{r + q}$.
+
+\textbf{(3) Post-Unmasking Recovery \& Emitted-Item Discount Trade-Off.} Because $\min_{u \in \mathcal{V}_{\text{up}}} u(u) > \max_{w \notin \mathcal{V}_{\text{up}}} u(w)$ and $w_{u \to u'} = 0$ on $\mathcal{V}_{\text{up}}$, greedy without-replacement unmasking emits all $r$ upstream drivers during steps $t = 0, \dots, r-1$. For every step $t \ge r$ (non-empty since $m > r$), the suppression term vanishes identically: $z_t(v \mid h_t) = u(v)$ for all unemitted items $v \in \mathcal{V} \setminus Y_{0:t-1}$, giving strictly positive mass on all $V - r$ unemitted items (and on all $V$ items in $O_m$). For any unemitted pair $v, w \notin Y_{0:m-1}$ with $u(v) > u(w)$, strict monotonicity of $\operatorname{softmax}$ gives $p_t(v \mid h_t) > p_t(w \mid h_t)$ at every $t \in \{r, \dots, m-1\}$, hence $\tilde{O}_{r:m}(v) > \tilde{O}_{r:m}(w)$ in $O(m)$ steps. For the full sum $O_m$ on any unemitted $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$, writing $p_t(v \mid h_t) = e^{u(v)} / Z_t$ for $t \ge r$ and $p_t(v \mid h_t) \ge 0$ for $t < r$:
+\[
+O_m(v) - O_m(w) \ge \sum_{t=r}^{m-1} \gamma^t \frac{e^{u(v)} - e^{u(w)}}{Z_t} - \sum_{t=0}^{r-1} \gamma^t \frac{e^{u(w)}}{Z_t}
+= e^{u(w)}\!\left[\big(e^{u(v)-u(w)} - 1\big)\sum_{t=r}^{m-1} \frac{\gamma^t}{Z_t} - \sum_{t=0}^{r-1} \frac{\gamma^t}{Z_t}\right] > 0
+\]
+whenever $e^{u(v)-u(w)} - 1 > \big(\sum_{t=0}^{r-1} \gamma^t Z_t^{-1}\big) / \big(\sum_{t=r}^{m-1} \gamma^t Z_t^{-1}\big)$.
+Conversely, for any active item $v$ emitted at step $t_0 \in \{0,\dots,m-1\}$, without-replacement masking sets $p_t(v \mid h_t) = 0$ for all $t > t_0$, giving $O_m(v) = \sum_{t=0}^{t_0} \gamma^t p_t(v \mid h_t) \ge \gamma^{t_0} p_{t_0}(v \mid h_{t_0})$. Meanwhile, any unemitted background item $w \notin Y_{0:m-1}$ with $p_{\max}(w) = \max_{t < m} p_t(w \mid h_t)$ satisfies $O_m(w) \le \big(\sum_{t=0}^{m-1} \gamma^t\big) p_{\max}(w)$. At $\gamma = 1$ and $t_0 = 0$, $O_m(v) = p_0(v)$ while $O_m(w) \approx m\, p_{\max}(w)$, causing inversion $O_m(v) < O_m(w)$ once $m > p_0(v)/p_{\max}(w)$ at high entropy. Under geometric discounting $\gamma \in (0, 1)$, $\sum_{t=0}^{m-1} \gamma^t = \frac{1-\gamma^m}{1-\gamma} < \frac{1}{1-\gamma}$, guaranteeing $O_m(v) > O_m(w)$ whenever $p_{t_0}(v)/p_{\max}(w) > \gamma^{-t_0}\frac{1-\gamma^m}{1-\gamma}$.
+
+\textbf{(4) Signed Branch-Saturation Recovery.} Under $p_t(s,v \mid h_t) = p_t(s \mid h_t) p_t(v \mid h_t, s)$, when $p_0(+ \mid h_0) = 1$ and $p_0(- \mid h_0) = 0$, we have $O_1^-(v) = p_0(- \mid h_0)p_0(v \mid h_0, -) = 0$ identically for all $v \in \mathcal{V}$, so $\hat{r}_1(v) = \log((O_1^+(v) + \varepsilon)/\varepsilon)$ depends exclusively on the positive branch. Once any rollout step $t \in \{1,\dots,m-1\}$ satisfies $p_t(- \mid h_t) > 0$, non-negativity of probabilities yields $O_m^-(v) \ge \gamma^t p_t(- \mid h_t) p_t(v \mid h_t, -) > 0$ for every unemitted item $v$ with finite logit $z_t^-(v)$, restoring strictly positive negative-branch mass across the vocabulary.
+\end{proof}
+
+\subsection{Proof of Proposition~\ref{prop:rb}}
+\begin{proof}
+Let $I_t = \mathbb{I}[y_t = (s, v)]$, $p_t = p_t(s, v \mid \mathcal{F}_{t-1}) = \mathbb{E}[I_t \mid \mathcal{F}_{t-1}]$, and $D_t = I_t - p_t$. By the tower property, $\mathbb{E}[D_t] = 0$, hence $\mathbb{E}[\hat{O}_m] = \mathbb{E}[\hat{I}_m]$. Writing $\hat{I}_m = \hat{O}_m + \sum_{t=0}^{m-1} \gamma^t D_t$, expanding variance gives:
+\[
+\operatorname{Var}(\hat{I}_m) - \operatorname{Var}(\hat{O}_m) = \operatorname{Var}\!\left(\sum_{t=0}^{m-1} \gamma^t D_t\right) + 2 \operatorname{Cov}\!\left(\sum_{t=0}^{m-1} \gamma^t D_t,\; \sum_{j=0}^{m-1} \gamma^j p_j\right).
+\]
+Because $\{D_t\}$ is a martingale difference sequence ($\mathbb{E}[D_t \mid \mathcal{F}_{t-1}] = 0$), $\operatorname{Cov}(D_t, D_j) = 0$ for $t \ne j$, so $\operatorname{Var}(\sum_t \gamma^t D_t) = \sum_{t=0}^{m-1} \gamma^{2t} \mathbb{E}[p_t(1-p_t)]$.
+For $j \le t$, $p_j$ is $\mathcal{F}_{t-1}$-measurable, so $\operatorname{Cov}(D_t, p_j) = \mathbb{E}[p_j \mathbb{E}[D_t \mid \mathcal{F}_{t-1}]] = 0$, leaving only $j > t$ and establishing Eq.~\eqref{eq:var_exact}.
+For any single step $t$, no $j > t$ terms exist, so $\operatorname{Var}(p_t) \le \operatorname{Var}(I_t)$ unconditionally.
+For the counterexample ($V{=}2$, uniform without replacement, $m{=}2, \gamma{=}1$): $\hat{I}_2(a) \equiv 1 \implies \operatorname{Var}(\hat{I}_2) = 0$, while $\hat{O}_2(a) \in \{0.5, 1.5\}$ with equal probability $\implies \operatorname{Var}(\hat{O}_2) = 0.25$, driven by $2\operatorname{Cov}(D_0, p_1) = -0.50$.
+Finally, for any $t < j$, conditioning on $\mathcal{F}_{t-1}$ and the binary outcome $I_t \in \{0, 1\}$ gives:
+\[
+\mathbb{E}[D_t p_j \mid \mathcal{F}_{t-1}] = p_t(1 - p_t)\Big(\mathbb{E}[p_j \mid \mathcal{F}_{t-1}, I_t{=}1] - \mathbb{E}[p_j \mid \mathcal{F}_{t-1}, I_t{=}0]\Big).
+\]
+Whenever $0 \le p_j \le c/V$ almost surely for all $j < m$, the bracketed difference has magnitude at most $c/V$, so $|\operatorname{Cov}(D_t, p_j)| \le \frac{c}{V}\mathbb{E}[p_t(1-p_t)]$. Since $\gamma \in (0, 1]$ implies $\gamma^{t+j} \le \gamma^{2t}$ for $j > t$,
+\[
+\left|2\sum_{0 \le t < j \le m-1} \gamma^{t+j}\operatorname{Cov}(D_t, p_j)\right|
+\le \frac{2c(m-1)}{V}\sum_{t=0}^{m-1} \gamma^{2t}\mathbb{E}[p_t(1 - p_t)],
+\]
+which is strictly smaller than $\sum_{t=0}^{m-1} \gamma^{2t}\mathbb{E}[p_t(1 - p_t)]$ whenever $2c(m-1) < V$ (and $\mathbb{E}[p_t(1-p_t)] > 0$), proving $\operatorname{Var}(\hat{O}_m) < \operatorname{Var}(\hat{I}_m)$. Since $\sum_{v \in \mathcal{V}} p_j(s,v \mid \mathcal{F}_{j-1}) \le 1$, Markov's inequality immediately bounds the number of items with $p_j(s,v \mid \mathcal{F}_{j-1}) \ge \frac{1}{2(m-1)}$ at any single step $j$ by at most $2(m-1)$.
+\end{proof}
+
+\subsection{Proof of Proposition~\ref{prop:survival}}
+\begin{proof}
+For any step $t \in \{0, \dots, m-1\}$ and reachable non-EOS prefix $h_t = (y_0, \dots, y_{t-1}) \in \mathcal{V}^t$ (with $p_{\text{stop}}(h_j) < 1$ for $j < t$), the proposal probability under $q(y_j \mid h_j) = p_j(y_j \mid h_j)/(1 - p_{\text{stop}}(h_j))$ is $q(h_t) = \prod_{j=0}^{t-1} \frac{p_j(y_j \mid h_j)}{1 - p_{\text{stop}}(h_j)} = \frac{p(h_t)}{S_t(h_t)}$, where $p(h_t) = \Pr_p(Y_{0:t-1} = h_t, \tau_{\text{stop}} \ge t)$ is the true ASFM non-EOS prefix probability. Multiplying by $S_t(h_t)\,p_t(v \mid h_t)$ for $v \in \mathcal{V}$ cancels the denominator identically:
+\[
+\mathbb{E}_{H \sim q}\!\left[S_t(H_{0:t-1})\, p_t(v \mid H_{0:t-1})\right]
+= \sum_{h_t \in \mathcal{V}^t} \frac{p(h_t)}{S_t(h_t)} \cdot S_t(h_t)\, p_t(v \mid h_t)
+= \sum_{h_t \in \mathcal{V}^t} p(h_t)\, p_t(v \mid h_t)
+= \Pr_p(\tau_{\text{stop}} > t,\, y_t = v).
+\]
+Summing over $t = 0, \dots, m-1$ at $\gamma = 1$ yields $\mathbb{E}_{H \sim q}[O_m^{\mathrm{surv}}(v; H)] = \mathbb{E}_{Y \sim p}\!\left[\sum_{t=0}^{\min(m,\tau_{\text{stop}})-1} \mathbb{I}[y_t = v]\right]$.
+\end{proof}
+
+\section{Complete 18-Test Master Wilcoxon Suite and Hyperparameter Ablations}
+\label{app:wilcoxon_full}
+\label{app:ablation}
+
+Table~\ref{tab:wilcoxon_full} reports all 18 paired one-sided Wilcoxon tests ($m{=}32$ vs.\ $m{=}1$) with Benjamini-Hochberg FDR correction across all 215 real \textsc{CellGemma-E4B} conditions.
+Table~\ref{tab:hyperparam} reports the full sensitivity sweep over discount $\gamma \in [0.50, 1.00]$ and Bayesian pseudocount $\varepsilon \in [10^{-12}, 10^{-2}]$ across all four residual-evaluated splits ($N{=}179$). Comparing the $\gamma{=}0.95$ row (\texttt{fp16}-archived step probabilities on Norman/Jurkat) against $\varepsilon{=}10^{-8}$ (exact \texttt{float32} accumulation) quantifies a $+0.0297$ Total-DEG AUROC gain on \texttt{norman/one\_gene\_seen} ($0.7750 \to 0.8047$) and $+0.0263$ on \texttt{nadig\_jurkat} ($0.8120 \to 0.8383$).
+Table~\ref{tab:gamma_tradeoff} validates Theorem~\ref{thm:shadow}(3)'s emitted-item discount trade-off on the synthetic Plackett-Luce benchmark at horizon $m{=}64$.
+
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Complete 18-Test Master Paired Wilcoxon + BH-FDR Suite ($N{=}215$ \textsc{CellGemma-E4B} conditions)} comparing raw uncentered $m{=}32$ Occupancy vs.\ $m{=}1$ Step-1. All 18/18 tests are statistically significant.}
+\label{tab:wilcoxon_full}
 \scriptsize
 \setlength{\tabcolsep}{4.5pt}
-\resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}l r l l r r r r r@{}}
 \toprule
 \textbf{Dataset / Split (Cell Line, Modality)} & $N$ & \textbf{Target} & \textbf{Score} & $m{=}1$ & $m{=}32$ & $\Delta$ & \textbf{Win Rate} & $p_{\text{BH}}$ \\
@@ -246,300 +497,9 @@ Crucially, because \texttt{LogRatio} at $m{=}1$ reflects step-0 sign saturation 
 \texttt{nadig\_jurkat/unseen\_gene} (Jurkat, CRISPRi) & 40 & Total DEG & LogitDiff & 0.7526 & \textbf{0.8286} & $+0.0760$ & 36/40 (90.0\%) & $8.54\times 10^{-9}$ \\
 \texttt{nadig\_jurkat/unseen\_gene} (Jurkat, CRISPRi) & 40 & Residual DEG & LogRatio & 0.5825 & \textbf{0.6767} & $+0.0941$ & 30/40 (75.0\%) & $9.90\times 10^{-6}$ \\
 \texttt{nadig\_jurkat/unseen\_gene} (Jurkat, CRISPRi) & 40 & Residual DEG & LogitDiff & 0.6273 & \textbf{0.6679} & $+0.0406$ & 31/40 (77.5\%) & $1.24\times 10^{-4}$ \\
-\midrule
-\textbf{Aggregate Total-DEG (LogRatio)} & \textbf{215} & \textbf{Total DEG} & \textbf{LogRatio} & --- & --- & $\mathbf{+0.215}$ & \textbf{210/215 (97.7\%)} & \textbf{18/18 sig.} \\
 \bottomrule
-\end{tabular}}
-\end{table*}
-
-\paragraph{Exact Head-to-Head vs.\ Full 2,048-Token Official Decoding.}
-Table~\ref{tab:official_h2h} and Figure~\ref{fig:pareto} compare our method against full \texttt{max\_new\_tokens=2048} single-draw official \textsc{CellGemma} decoding ($T{=}0.7, \text{top-}k{=}64, \text{top-}p{=}0.95$) with the official pretrained \texttt{ExpressionDecoder} MLP (plus \texttt{Dedup} and \texttt{SignClamp} audit modes, defined in Appendix~\ref{app:repro}).
-To avoid any post-hoc selection, matched subsets are the deterministic leading slices of each uniform 40-condition grid (\texttt{idxs40[:10]} on HepG2, \texttt{idxs40[:5]} on Jurkat):
-\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
-    \item \textbf{HepG2 Matched-10:} Official generation emits avg.\ $1{,}485.4$ tokens ($741.9$ genes) in $208.8$\,s with $28.5\%$ wrong-sign errors. Our $m{=}32$ pass ($36.8$\,s, \textbf{5.7$\times$ faster}) beats Official 2048t + MLP even \emph{zero-shot} ($P_\Delta$: $0.6246$ vs.\ $0.5677$; $\text{AUC}_{\text{res}}$: $0.8601$ vs.\ $0.6183$), while LOAO FiLM (\emph{zero} HepG2 training data) reaches $0.6712$ $P_\Delta$ / $0.3234$ $\text{PR}_{\text{res}}$, and OOF FiLM reaches \textbf{0.6849} $P_\Delta$ ($+0.1172$) / \textbf{0.3308} $\text{PR}_{\text{res}}$ ($+94\%$).
-    \item \textbf{Jurkat Matched-5:} Official generation averages $1{,}210.8$ tokens in $191.0$\,s ($28.4\%$ wrong-sign) and underperforms Prior on $r^2@20$ ($0.4544$ vs.\ $0.4730$). Our \textbf{5.2$\times$ faster} Occupancy ($36.7$\,s) and zero-shot LOAO FiLM \texttt{+SN} (\emph{zero} Jurkat data) lift $P_\Delta$ to \textbf{0.4587} ($+0.0611$), $r^2@20$ to \textbf{0.5624} ($+0.1080$), and $\text{PR}_{\text{res}}$ to \textbf{0.2046} ($+62\%$).
-    \item \textbf{Norman Splits:} On \texttt{both\_\allowbreak genes\_\allowbreak unseen} OOD ($N{=}10$), official sampling ($448$ tokens, $48.7\%$ wrong-sign) yields $\text{AUC}_{\text{res}}$ $= 0.5306$, $\text{PR}_{\text{res}}$ $= 0.0519$, $\text{AUC}_{\text{tot}}$ $= 0.5487$, whereas online \texttt{float32} Zero-Shot Occupancy ($m{=}32$) achieves $\text{AUC}_{\text{res}}$ $= \mathbf{0.6997}$, $\text{PR}_{\text{res}}$ $= \mathbf{0.1033}$ ($2.0\times$), and $\text{AUC}_{\text{tot}}$ $= \mathbf{0.8176}$ ($+0.269$). On matched $N{=}5$ \texttt{one\_\allowbreak gene\_\allowbreak seen} and \texttt{both\_\allowbreak genes\_\allowbreak seen} subsets, official sampling suffers $50.9\%$ and $46.8\%$ wrong-sign rates ($\text{AUC}_{\text{tot}}$ $= 0.5426$ and $0.5350$).
-\end{itemize}
-\emph{Caveat on $M{=}1$ vs.\ $M{=}10\text{--}16$:} Accuracy in Table~\ref{tab:official_h2h} is compared strictly at $M{=}1$ official draw (where our speedup is $5.2\times\text{--}5.7\times$); official $M{=}10\text{--}16$ multi-draw averaging would reduce single-draw sampling variance at $52\times\text{--}91\times$ higher wall-clock latency ($\sim 35\text{--}55$\,min/condition on T4).
-Finally, on two matched $N{=}5$ pilot subsets, $B{=}2$ Doob-compensator MC occupancy improves over $B{=}1$ greedy (\texttt{both\_genes\_seen} $\text{AUC}_{\text{tot}}$: $0.8532$ vs.\ $0.8268$; \texttt{one\_gene\_seen}: $0.6499$ vs.\ $0.6356$) at $2\times$ rollout cost.
-
-\begin{table*}[t]
-\centering
-\caption{\textbf{Exact apples-to-apples comparison vs.\ single-draw ($M{=}1$) full 2,048-token official \textsc{CellGemma} decoding} on deterministic leading slices (\texttt{idxs40[:10]} on HepG2, \texttt{idxs40[:5]} on Jurkat). Both fixed \texttt{+SN} and \texttt{Raw} LOAO FiLM (trained with zero target-assay readout labels) are shown for HepG2; multi-draw $M{=}10\text{--}16$ official decoding is $52\times\text{--}91\times$ slower than Ours ($m{=}32$).}
-\label{tab:official_h2h}
-\scriptsize
-\setlength{\tabcolsep}{4.5pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}l r r r r r r r r@{}}
-\toprule
-\textbf{Benchmark \& Method} & \textbf{Time (s)} & \textbf{Speedup} & $P_\Delta$ & $r^2@20$ & $r^2@100$ & $\text{AUC}_{\text{tot}}$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ \\
-\midrule
-\multicolumn{9}{@{}l}{\textit{Nadig HepG2 CRISPRi (10 Matched Conditions; Official avg 1,485 toks, 28.5\% Wrong-Sign)}} \\
-Prior Only (Mean Shift) & --- & --- & 0.5457 & 0.6016 & 0.5859 & 0.8643 & 0.5000 & 0.0055 \\
-Official 2048t + MLP ($M{=}1$) & 208.8 & $1.0\times$ & 0.5677 & 0.6695 & 0.6301 & 0.8926 & 0.6183 & 0.1703 \\
-Official 2048t + Dedup ($M{=}1$) & 208.8 & $1.0\times$ & 0.5858 & 0.6825 & 0.6665 & 0.9061 & 0.6422 & 0.1898 \\
-Official 2048t + SignClamp ($M{=}1$) & 208.8 & $1.0\times$ & 0.6163 & 0.7132 & 0.6993 & 0.9325 & 0.6816 & 0.2080 \\
-Ours Zero-Shot Occ ($m{=}32$, no MLP) & \textbf{36.8} & $\mathbf{5.7\times}$ & 0.6246 & 0.6686 & 0.7023 & 0.9238 & 0.8601 & 0.2818 \\
-Ours LOAO FiLM +SN (\emph{ZERO HepG2 labels}) & \textbf{36.8} & $\mathbf{5.7\times}$ & 0.6528 & 0.7218 & 0.7360 & 0.9419 & 0.8813 & 0.3234 \\
-Ours LOAO FiLM Raw (\emph{ZERO HepG2 labels}) & \textbf{36.8} & $\mathbf{5.7\times}$ & 0.6712 & 0.7564 & 0.7712 & 0.9517 & 0.8813 & 0.3234 \\
-\textbf{Ours OOF FiLM (other 30 HepG2)} & \textbf{36.8} & $\mathbf{5.7\times}$ & \textbf{0.6849} & \textbf{0.7827} & \textbf{0.8158} & \textbf{0.9639} & \textbf{0.8850} & \textbf{0.3308} \\
-\midrule
-\multicolumn{9}{@{}l}{\textit{Nadig Jurkat T-Cell CRISPRi (5 Matched Conditions; Official avg 1,211 toks, 28.4\% Wrong-Sign)}} \\
-Prior Only (Mean Shift) & --- & --- & 0.3965 & 0.4730 & 0.4658 & 0.8262 & 0.5000 & 0.0055 \\
-Official 2048t + MLP ($M{=}1$) & 191.0 & $1.0\times$ & 0.3976 & 0.4544 & --- & 0.8277 & 0.5785 & 0.1265 \\
-Official 2048t + SignClamp ($M{=}1$) & 191.0 & $1.0\times$ & 0.4306 & 0.4978 & --- & 0.8580 & 0.6098 & 0.1498 \\
-Ours Zero-Shot Occ ($m{=}32$, no MLP) & \textbf{36.7} & $\mathbf{5.2\times}$ & 0.4452 & 0.5535 & 0.5471 & 0.8676 & \textbf{0.7453} & 0.1976 \\
-\textbf{Ours LOAO FiLM +SN (\emph{ZERO Jurkat labels})} & \textbf{36.7} & $\mathbf{5.2\times}$ & \textbf{0.4587} & \textbf{0.5624} & \textbf{0.5551} & \textbf{0.8708} & 0.7104 & \textbf{0.2046} \\
-\bottomrule
-\end{tabular}}
-\end{table*}
-
-\begin{figure*}[t]
-    \centering
-    \includegraphics[width=0.98\textwidth]{../figures/fig3_pareto_official_2048t.pdf}
-    \caption{\textbf{Pareto dominance over single-draw 2,048-token official decoding.} (a) On HepG2 matched-10, our $m{=}32$ Occupancy and Control-Set FiLM occupy the top-left Pareto corner ($5.7\times$ faster than $M{=}1$, lifting $P_\Delta$ by $+0.1172$). (b) On Jurkat matched-5, zero-shot LOAO FiLM \texttt{+SN} (zero Jurkat readout labels) beats Official 2048t across all five metrics at $5.2\times$ speedup.}
-    \label{fig:pareto}
-\end{figure*}
-
-\subsection{Tier 3: True 3-Assay Leave-One-Assay-Out Cross-Platform Transfer}
-\label{sec:exp_tier3}
-
-All three cell lines---Norman K562 (\texttt{one\_gene\_seen}, $N{=}89$, CRISPRa), Nadig HepG2 ($N{=}40$, CRISPRi), and Nadig Jurkat ($N{=}40$, T-cell CRISPRi)---share the standardized \texttt{prior\_mode="cell"} protocol. We run true multi-source LOAO across all three rotations (train readout exclusively on 2 source cell lines, evaluate zero-shot on the 3rd unseen cell line, 3 seeds).
-To prevent any post-hoc protocol selection, Table~\ref{tab:loao} reports \textbf{all four LOAO variants} (\texttt{No-FiLM} and \texttt{Control-Set FiLM}, both \texttt{Raw} and \texttt{+SN}) on every cell line, alongside two key ablations: (a) feeding \textbf{Step-1 ($m{=}1$) features} into the exact same Module~2 readout, and (b) strictly \textbf{non-transductive single-sample inference (\texttt{no PMI})}.
-
-\begin{table*}[t]
-\centering
-\caption{\textbf{Complete True 3-Assay Leave-One-Assay-Out (LOAO) zero-shot transfer} across all 3 unseen cell lines (3 random seeds, mean $\pm$ std). All four LOAO variants (\texttt{Raw} and fixed \texttt{+SN}) are shown transparently, along with Step-1 ($m{=}1$) Module~2 decoupling and strictly non-transductive (\texttt{no PMI}) ablations. Under the single fixed protocol \texttt{LOAO Control-Set FiLM (+SN)}, zero-shot transfer beats \texttt{Prior}, \texttt{M2(m=1)}, and \texttt{No-FiLM (+SN)} on 3/3 cell lines.}
-\label{tab:loao}
-\scriptsize
-\setlength{\tabcolsep}{4pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}l l r r r r r r@{}}
-\toprule
-\textbf{Held-Out Unseen Assay} & \textbf{Method} & $P_\Delta$ & $r^2@20$ & $r^2@100$ & $\text{AUC}_{\text{tot}}$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ \\
-\midrule
-\textbf{Norman K562} & Prior Only (Mean Shift) & 0.5421 & 0.4527 & 0.5065 & 0.8560 & 0.5000 & 0.0055 \\
-\textit{(CRISPRa, $N{=}89$; from} & Zero-Shot Occ ($m{=}32$, cohort PMI) & 0.5605 & 0.4838 & 0.5503 & 0.8694 & 0.6648 & 0.1407 \\
-\textit{HepG2+Jurkat CRISPRi)} & LOAO FiLM (+SN) w/ \textbf{Step-1 ($m{=}1$)} & 0.5499 & 0.4841 & 0.5318 & 0.8639 & 0.6039 & 0.0978 \\
-& LOAO No-FiLM (Raw) & $0.4409 \pm .0098$ & 0.5102 & 0.5252 & 0.8308 & 0.6632 & 0.1522 \\
-& LOAO Control-Set FiLM (Raw) & $0.4362 \pm .0217$ & 0.5068 & 0.5229 & 0.8284 & 0.6696 & 0.1577 \\
-& LOAO No-FiLM (+SN) & $0.5623 \pm .0023$ & 0.4894 & 0.5570 & \textbf{0.8721} & 0.6632 & 0.1522 \\
-& \textbf{LOAO Control-Set FiLM (+SN)} [fixed] & $0.5642 \pm .0035$ & 0.4900 & 0.5583 & 0.8719 & 0.6696 & \textbf{0.1577} \\
-& LOAO Control-Set FiLM (+SN, \textit{no PMI}) & \textbf{0.5668} & \textbf{0.4921} & \textbf{0.5601} & 0.8715 & \textbf{0.6726} & 0.1544 \\
-& \textit{In-Domain 4-Fold CV Oracle} & \textit{0.5574} & \textit{0.5406} & \textit{0.5903} & \textit{0.8623} & \textit{0.6824} & \textit{0.1639} \\
-\midrule
-\textbf{Nadig HepG2} & Prior Only (Mean Shift) & 0.6063 & 0.6629 & 0.6521 & 0.8840 & 0.5000 & 0.0055 \\
-\textit{(CRISPRi, $N{=}40$; from} & Zero-Shot Occ ($m{=}32$, cohort PMI) & 0.6599 & 0.7320 & 0.7330 & 0.9293 & 0.8012 & 0.2374 \\
-\textit{Norman+Jurkat)} & LOAO FiLM (+SN) w/ \textbf{Step-1 ($m{=}1$)} & 0.6532 & 0.7570 & 0.7351 & 0.9255 & 0.7497 & 0.1755 \\
-& LOAO No-FiLM (Raw) & $0.6823 \pm .0059$ & 0.7761 & 0.7670 & 0.9445 & \textbf{0.8158} & 0.2641 \\
-& LOAO Control-Set FiLM (Raw) & $\mathbf{0.6842 \pm .0026}$ & \textbf{0.7829} & \textbf{0.7692} & \textbf{0.9458} & 0.8157 & \textbf{0.2715} \\
-& LOAO No-FiLM (+SN) & $0.6738 \pm .0036$ & 0.7579 & 0.7484 & 0.9384 & \textbf{0.8158} & 0.2641 \\
-& \textbf{LOAO Control-Set FiLM (+SN)} [fixed] & $0.6766 \pm .0008$ & 0.7668 & 0.7525 & 0.9404 & 0.8157 & \textbf{0.2715} \\
-& LOAO Control-Set FiLM (+SN, \textit{no PMI}) & 0.6710 & 0.7624 & 0.7460 & 0.9348 & 0.7707 & 0.2544 \\
-& \textit{In-Domain 4-Fold CV Oracle} & \textit{0.6801} & \textit{0.8109} & \textit{0.8000} & \textit{0.9506} & \textit{0.8171} & \textit{0.2620} \\
-\midrule
-\textbf{Nadig Jurkat} & Prior Only (Mean Shift) & 0.4422 & 0.4454 & 0.4542 & 0.8179 & 0.5000 & 0.0055 \\
-\textit{(T-cell CRISPRi, $N{=}40$;} & Zero-Shot Occ ($m{=}32$, cohort PMI) & 0.4873 & 0.5181 & 0.5375 & 0.8550 & \textbf{0.7292} & 0.1531 \\
-\textit{from Norman+HepG2)} & LOAO FiLM (+SN) w/ \textbf{Step-1 ($m{=}1$)} & 0.4825 & 0.5313 & 0.5349 & 0.8529 & 0.6792 & 0.1234 \\
-& LOAO No-FiLM (Raw) & $0.4975 \pm .0040$ & 0.6112 & \textbf{0.5974} & \textbf{0.8670} & 0.7284 & 0.1720 \\
-& LOAO Control-Set FiLM (Raw) & $0.4811 \pm .0123$ & \textbf{0.6164} & 0.5940 & 0.8656 & 0.7274 & \textbf{0.1735} \\
-& LOAO No-FiLM (+SN) & $0.4997 \pm .0016$ & 0.5370 & 0.5533 & 0.8639 & 0.7284 & 0.1720 \\
-& \textbf{LOAO Control-Set FiLM (+SN)} [fixed] & $\mathbf{0.5013 \pm .0009}$ & 0.5396 & 0.5552 & 0.8668 & 0.7274 & \textbf{0.1735} \\
-& LOAO Control-Set FiLM (+SN, \textit{no PMI}) & 0.4954 & 0.5320 & 0.5469 & 0.8602 & 0.6809 & 0.1558 \\
-& \textit{In-Domain 4-Fold CV Oracle} & \textit{0.4860} & \textit{0.5990} & \textit{0.5827} & \textit{0.8650} & \textit{0.7242} & \textit{0.1616} \\
-\bottomrule
-\end{tabular}}
-\end{table*}
-
-Four rigorous findings emerge from Table~\ref{tab:loao} and Figure~\ref{fig:loao}(a):
-\begin{enumerate}[leftmargin=*,itemsep=1pt,topsep=2pt]
-    \item \textbf{Fixed Zero-Shot Protocol (\texttt{+ScaleNorm}) Eliminates Cross-Modality Collapse:} Uncalibrated \texttt{Raw} residuals overshoot when transferring from CRISPRi to CRISPRa (Norman $P_\Delta{=}0.4362$). Applying the single fixed protocol \texttt{Control-Set FiLM (+SN)} ($\kappa{=}0.35$) across \emph{all three} unseen cell lines consistently beats \texttt{Prior Only} ($+0.0221$, $+0.0703$, $+0.0591$ $P_\Delta$), surpasses the In-Domain 4-Fold CV Oracle on $P_\Delta$ on \textbf{2/3 cell lines} (Norman $0.5642 > 0.5574$; Jurkat $0.5013 > 0.4860$) and sits within $0.0035$ on HepG2 ($0.6766$ vs.\ $0.6801$, where \texttt{Raw} reaches $0.6842$). Transparently, In-Domain Oracles retain a $3\text{--}6$ point advantage on top-DEG $r^2@20$ and $r^2@100$ across all three assays.
-    \item \textbf{Decoupling Module~1 ($m{=}32$) from Module~2:} Feeding Step-1 ($m{=}1$) features into the identical Module~2 FiLM \texttt{+SN} architecture degrades $\text{AUC}_{\text{res}}$ by $-0.048$ to $-0.066$ and $\text{PR}_{\text{res}}$ by $-28.9\%$ to $-38.0\%$ (equivalently, $m{=}32$ yields $+41\%$ to $+61\%$ higher $\text{PR}_{\text{res}}$ than $m{=}1$) across all three cell lines, confirming that Module~1's $m{=}32$ occupancy is indispensable.
-    \item \textbf{Strictly Non-Transductive Single-Sample Inference:} Disabling test-batch PMI centering (\texttt{no PMI}) preserves strong zero-shot transfer on every cell line (Norman $P_\Delta{=}0.5668$, HepG2 $0.6710$, Jurkat $0.4954$), while optional cohort-PMI adds $+0.045\text{--}0.046$ $\text{AUC}_{\text{res}}$ on diverse CRISPRi screens.
-    \item \textbf{Honest Assessment of FiLM vs.\ Multi-Assay Pooling:} Most of Module~2's gain over Prior comes from gene-agnostic multi-assay pooling plus \texttt{ScaleNorm}; conditioning on $\mathbf{c}_{\text{assay}}$ adds a modest ($+0.0020$ $P_\Delta$, $+0.0050$ $\text{PR}_{\text{res}}$ on Table~\ref{tab:loao}'s 3-seed $N{=}169$-weighted averages: $0.5759$ vs.\ $0.5739$ and $0.1884$ vs.\ $0.1834$) yet consistent increment (single-seed $s{=}42$ per-condition paired two-sided Wilcoxon across $N{=}169$ conditions: $P_\Delta$ $111/169$ wins, $p = 6.25 \times 10^{-7}$; $\text{PR}_{\text{res}}$ $104/169$ wins, $p = 3.52 \times 10^{-6}$). Because each LOAO fold contains only $N_{\text{train\_domains}}{=}2$ source assays, testing FiLM across $10+$ diverse assays remains an important direction for future scaling.
-\end{enumerate}
-
-\begin{figure*}[t]
-    \centering
-    \includegraphics[width=0.98\textwidth]{../figures/fig4_loao_3assay_and_tta_negative.pdf}
-    \caption{\textbf{Fixed-protocol 3-Assay LOAO vs.\ test-time adaptation negative result.} (a) Single fixed zero-shot protocol (\texttt{+ScaleNorm} on all 3 cell lines): \texttt{LOAO Control-Set FiLM (+SN)} beats Prior and No-FiLM on 3/3 unseen cell lines and matches/exceeds In-Domain CV Oracles (crimson dashed lines) on $P_\Delta$ on 2/3 cell lines. (b) Negative result on control-cell causal-LM TTA: despite slashing \texttt{Source:} LM loss by $>50\%$, all TTA variants yield zero significant OOD gain (all $p \ge 0.078$) while inducing anchor forgetting.}
-    \label{fig:loao}
-\end{figure*}
-
-\subsection{Tier 4 (Negative Result): Why Control-Cell Causal-LM TTA Fails}
-\label{sec:tta_neg}
-
-A natural alternative to forward-only readout calibration is gradient-based test-time adaptation \citep[TTT/TTA;][]{sun2020ttt,wang2021tent}---updating a lightweight parameter subset of the frozen ASFM via causal next-token prediction on unlabeled target control sequences (\texttt{Source:}, first 128 tokens, 16-token chunked CE, $L_2$ weight anchoring $\beta$) prior to decoding.
-We tested this across 16 OOD conditions (\texttt{norman/both\_genes\_unseen} $N{=}8$, \texttt{nadig\_hepg2/unseen\_gene} $N{=}8$), comparing Gemma~4's Per-Layer Embeddings (\texttt{PLE-6/12}, $\text{lr}{=}2\times 10^{-2}, \beta{=}0.05$), standard Input Embeddings (\texttt{Emb-6}, $\text{lr}{=}2\times 10^{-2}, \beta{=}0.05$), and top-2-layer Attention projections (\texttt{Attn q\_proj/o\_proj 6/12}, $\text{lr}{=}5\times 10^{-4}, \beta{=}0.01$), plus anchor forgetting on a fixed seen perturbation (Table~\ref{tab:tta_neg}, Figure~\ref{fig:loao}b).
-
-\begin{table*}[t]
-\centering
-\begin{minipage}[t]{0.49\textwidth}
-\centering
-\caption{\textbf{Negative Result: Control-cell causal-LM TTA on OOD \textsc{CellGemma} splits} ($N{=}8$ each). Despite halving \texttt{Source:} LM loss, no variant yields significant OOD gain (all two-sided Wilcoxon $p \ge 0.078$) while degrading anchor accuracy.}
-\label{tab:tta_neg}
-\scriptsize
-\setlength{\tabcolsep}{2.8pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}l l r r r r r@{}}
-\toprule
-\textbf{OOD Split} & \textbf{Variant} & $\text{AUC}_{\text{res}}$ & $\Delta$ & $p$ & \textbf{Forget} & \textbf{LM Loss} \\
-\midrule
-Norman & Zero-Shot & 0.7083 & --- & --- & 0.0000 & --- \\
-($N{=}8$) & \texttt{PLE-6} & 0.7099 & $+.0015$ & .461 & $+.0073$ & $20.8{\to}14.1$ \\
-& \texttt{PLE-12} & 0.7076 & $-.0007$ & .742 & $+.0089$ & $20.8{\to}10.3$ \\
-& \texttt{Emb-6} & 0.7131 & $+.0048$ & .547 & $+.0040$ & $20.8{\to}7.2$ \\
-& \texttt{Attn-6} & 0.7127 & $+.0044$ & .742 & $+.0088$ & $20.8{\to}19.2$ \\
-& \texttt{Attn-12} & 0.7129 & $+.0046$ & .383 & $+.0203$ & $20.8{\to}18.1$ \\
-\midrule
-HepG2 & Zero-Shot & \textbf{0.6997} & --- & --- & 0.0000 & --- \\
-($N{=}8$) & \texttt{PLE-6} & 0.6949 & $-.0048$ & .312 & $+.0065$ & $23.8{\to}15.3$ \\
-& \texttt{PLE-12} & 0.6976 & $-.0021$ & .312 & $+.0014$ & $23.8{\to}10.6$ \\
-& \texttt{Emb-6} & 0.6981 & $-.0017$ & .148 & $+.0070$ & $23.8{\to}9.1$ \\
-& \texttt{Attn-6} & 0.6967 & $-.0030$ & .148 & $+.0158$ & $23.8{\to}21.7$ \\
-& \texttt{Attn-12} & 0.6962 & $-.0035$ & .078 & $+.0228$ & $23.8{\to}20.2$ \\
-\bottomrule
-\end{tabular}}
-\end{minipage}\hfill
-\begin{minipage}[t]{0.49\textwidth}
-\centering
-\caption{\textbf{Cross-architecture \& cross-domain generalization} on \textsc{C2S-Scale} (Gemma~2 2B) and \textsc{Qwen2.5-1.5B} (NLP XMLC).}
-\label{tab:tier5}
-\scriptsize
-\setlength{\tabcolsep}{3pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}l l r r r@{}}
-\toprule
-\textbf{Model / Task} & \textbf{Method} & \textbf{AUROC} & \textbf{AUPRC} & \textbf{$\rho$ / NDCG@5} \\
-\midrule
-\textsc{C2S-Scale} & Sampling (256t, 16.7s) & 0.5028 & 0.2718 & $\rho = 0.0602$ \\
-(Gemma-2 2B, & Step-1 ($m{=}1$) & 0.6544 & 0.3707 & $\rho = 0.2066$ \\
-$N{=}30, G{=}561$) & \textbf{Occ ($m{=}32$, 3.1s, 5.4$\times$)} & \textbf{0.7633} & \textbf{0.4669} & $\mathbf{\rho = 0.4255}$ \\
-\midrule
-\textsc{Qwen2.5-1.5B} & Trunc Sampling (2 tok) & 0.4502 & 0.2872 & --- \\
-EUR-LEX & Step-1 ($m{=}1$) & 0.5216 & 0.3616 & $0.3546$ \\
-(100 labels, $N{=}15$) & \textbf{Occ ($m{=}4$)} & \textbf{0.6230} & \textbf{0.4915} & $\mathbf{0.4866}$ \\
-& Raw vs.\ Surv ($m{=}8$) & $.482\to.495$ & $.341\to.348$ & $.279\to\mathbf{.337}$ \\
-\midrule
-\textsc{Qwen2.5-1.5B} & Trunc Sampling (2 tok) & \textbf{0.5549} & 0.1765 & --- \\
-GoEmotions & Step-1 ($m{=}1$) & 0.5181 & 0.2075 & $0.1909$ \\
-(28 labels, $N{=}150$) & \textbf{Surv Occ ($m{=}2$)} & 0.5129 & \textbf{0.2489} & $\mathbf{0.2357}$ \\
-\bottomrule
-\end{tabular}}
-\end{minipage}
-\end{table*}
-
-\paragraph{Diagnosis.}
-Self-supervised LM loss on \texttt{Source:} drops by $>50\%$ ($23.8 \to 10.6$), yet OOD perturbation accuracy shows zero statistically significant improvement (all $p \ge 0.078$; \texttt{PLE-6} averages $\Delta = -0.0016$, $7/16$ wins) while inducing anchor forgetting up to $+0.0228$ and minutes of backward latency. Two structural factors explain this failure: (i) the elevated initial \texttt{Source:} cross-entropy ($20.8\text{--}23.8$ nats, exceeding uniform $\ln 256\text{K} \approx 12.5$) indicates that instruction-tuned \textsc{CellGemma} masks prompt-token loss during training rather than modeling \texttt{Source:} autoregressively; and (ii) adapting to marginal control gene ordering $p(\text{Source})$ is orthogonal to the causal perturbation conditional $p(\Delta_{\text{res}} \mid \text{Source}, \text{Pert})$. Module~2's forward-only calibration avoids backbone mutation entirely.
-
-\subsection{Tier 5: Cross-Architecture \& Cross-Domain Generalization}
-\label{sec:exp_tier5}
-
-We evaluate Module~1 on two independent model families lacking Gemma~4 PLEs and \textsc{CellGemma}'s signed-token format (Table~\ref{tab:tier5}, Figure~\ref{fig:tier5}a--b; prompts in Appendix~\ref{app:repro}):
-\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=2pt]
-    \item \textbf{\textsc{C2S-Scale-Gemma-2-2B} \citep{rizvi2025c2s,gemma2024gemma2}:} On $30$ real K562+HepG2 cells over the $G{=}561$ gene symbols that map to single gene-boundary tokens in Gemma~2's BPE vocabulary, Truncated Sampling (256 tokens, $16.73$\,s/cell) achieves $\text{AUROC}{=}0.5028$ and $\rho{=}0.0602$. Short-Step Occupancy ($m{=}32$, $3.09$\,s/cell, \textbf{5.4$\times$ faster}) rises monotonically from $m{=}1$ ($\text{AUROC}{=}0.6544$, $\rho{=}0.2066$) to \textbf{AUROC 0.7633}, \textbf{AUPRC 0.4669}, and \textbf{Spearman $\rho = 0.4255$} (\textbf{7.1$\times$} sampling). Notice that restricting to $G{=}561$ single-token genes highlights an important structural limitation of single-token occupancy on standard BPE tokenizers (Section~\ref{sec:conclusion}).
-    \item \textbf{\textsc{Qwen2.5-1.5B-Instruct} \citep{qwen2025qwen25} on NLP Multi-Label Classification:} On a pilot \textbf{EUR-LEX} \citep[100-label XMLC, $N{=}15$;][]{chalkidis2019large} benchmark, $m{=}4$ Occupancy boosts NDCG@5 by \textbf{+37\%} over Step-1 ($0.3546 \to 0.4866$) and AUROC from $0.5216 \to 0.6230$. At $m{=}8$ (exceeding true label cardinality), raw occupancy drops sharply ($0.2793$) due to post-EOS noise; \textbf{Survival-Weighted Occupancy} (Eq.~\eqref{eq:survival}) recovers $+0.058$ NDCG@5 ($0.2793 \to 0.3374$), though greedy-path over-confidence in $1 - p_{\text{stop}}$ still permits partial degradation below Step-1 ($0.3546$). On \textbf{GoEmotions} \citep[28-label, $N{=}150$;][]{demszky2020goemotions}, Survival Occupancy ($m{=}2$) lifts top-rank positive recovery markedly---AUPRC $0.2075 \to 0.2489$ ($+20\%$) and NDCG@5 $0.1909 \to 0.2357$ ($+23\%$)---while macro-AUROC ($0.5129$) trails \texttt{Trunc2} ($0.5549$) because multi-step non-EOS rollouts spread tail probability mass across the 26 negative classes even while concentrating top ranks on true emotions.
-\end{itemize}
-
-\begin{figure*}[t]
-    \centering
-    \includegraphics[width=0.98\textwidth]{../figures/fig5_cross_arch_and_sensitivity.pdf}
-    \caption{\textbf{Cross-architecture generalization and hyperparameter stability.} (a) \textsc{C2S-Scale-Gemma-2-2B}: monotonic scaling to $7.1\times$ higher Spearman $\rho$ at $5.4\times$ speedup over sampling. (b) \textsc{Qwen2.5-1.5B-Instruct} on EUR-LEX ($N{=}15$) and GoEmotions ($N{=}150$): Survival-Weighted Occupancy mitigates post-EOS dilution at $m{=}8$ ($+0.058$). (c) Sensitivity across $N{=}179$ conditions: Bayesian $\varepsilon$-shrinkage is stable over 4 orders of magnitude ($\varepsilon \in [10^{-8}, 10^{-4}]$) while lifting $\text{PR}_{\text{res}}$ by $+2\%\text{--}32\%$ across splits.}
-    \label{fig:tier5}
-\end{figure*}
-
-\subsection{Hyperparameter Sensitivity Ablation}
-\label{sec:ablation}
-
-Across all 4 residual-evaluated \textsc{CellGemma} splits ($N{=}179$; Figure~\ref{fig:tier5}c and Table~\ref{tab:hyperparam} in Appendix~\ref{app:ablation}): $\gamma{=}0.95$ attains the exact $\text{PR}_{\text{res}}$ optimum on \textbf{4/4 datasets} (outperforming both $\gamma{=}0.50$ and $\gamma{=}1.00$), and $\varepsilon \in [10^{-8}, 10^{-4}]$ varies $\text{AUC}_{\text{res}}$ by $<0.002$ across four orders of magnitude while boosting $\text{PR}_{\text{res}}$ over $\varepsilon{=}10^{-12}$ by $+26\%$--$32\%$ on \texttt{norman/\allowbreak one\_\allowbreak gene\_\allowbreak seen} and \texttt{nadig\_\allowbreak jurkat}, $+7.9\%$--$18.4\%$ on \texttt{norman/\allowbreak both\_\allowbreak genes\_\allowbreak unseen}, and $+2.0\%$--$4.0\%$ on \texttt{nadig\_\allowbreak hepg2}.
-
-\section{Related Work}
-\label{sec:related}
-
-\paragraph{Perturbation Foundation Models.}
-Single-cell perturbation prediction spans graph neural networks \citep[GEARS;][]{roohani2024predicting} and autoregressive sequence models such as \textsc{C2S-Scale} \citep{rizvi2025c2s} and \textsc{CellGemma} \citep{cellgemma2026}, alongside benchmarks showing that simple mean-shift or linear baselines remain competitive \citep{ahlmann2025deep}. Our findings reveal that lossy discrete-sampling readouts explain a substantial share of the apparent gap in autoregressive perturbation models, and that short-step token-occupancy de-quantization unlocks large gains over mean-shift priors.
-
-\paragraph{Logit-Space Decoding and Cross-Domain Calibration.}
-\textsc{FIRST} \citep{reddy2024first} accelerates LLM listwise reranking using Step-1 logits ($m{=}1$). We generalize single-step extraction to $m > 1$ with formal Rank-Shadowing analysis, Doob-compensator tail variance reduction, Bayesian pseudocount shrinkage, and survival weighting. Our universal readout builds on permutation-invariant set summaries \citep{zaheer2017deepsets} and FiLM conditioning \citep{perez2018film}.
-
-\section{Conclusion and Limitations}
-\label{sec:conclusion}
-
-We identified three structural inference failures in Autoregressive Set Foundation Models and proposed an architecture-agnostic two-module solution: Short-Step Token-Occupancy De-Quantization and Control-Set FiLM Calibration. Across synthetic theory, $215$ real \textsc{CellGemma-E4B} conditions, \textsc{C2S-Scale-Gemma-2-2B}, and \textsc{Qwen2.5-1.5B-Instruct}, our framework yields substantial accuracy gains alongside $5.2\times\text{--}5.7\times$ single-draw speedups and strong zero-shot cross-assay generalization.
-
-\paragraph{Limitations.}
-(1) \emph{Single-Token Vocabulary Requirement:} Direct next-token occupancy requires each set item to occupy a single token (exact in \textsc{CellGemma}'s $20\text{K}$ gene vocabulary, but restricting \textsc{C2S-Scale} to $G{=}561$ single-token genes); extending occupancy to multi-subword items via constrained prefix-trie scoring is an important next step.
-(2) \emph{Multi-Draw Official \& Non-ASFM Baselines:} Matched 2,048-token comparisons ($N{=}10$ HepG2, $N{=}5$ Jurkat) evaluate $M{=}1$ official draws on T4 GPUs; full-$N$ evaluation against $M{=}16$ official draws, greedy 2,048-token decoding, chemical perturbations (SciPlex3), and non-ASFM baselines (linear/GEARS) remains valuable future work.
-(3) \emph{Domain Count \& Pilot NLP Scale:} LOAO folds contain $N_{\text{train\_domains}}{=}2$ source assays (limiting FiLM capacity), and EUR-LEX ($N{=}15$) is a pilot-scale demonstration warranting larger XMLC evaluation against per-label log-likelihood baselines.
-
-\FloatBarrier
-\bibliographystyle{plainnat}
-\bibliography{references}
-
-\clearpage
-\appendix
-\onecolumn
-
-\section{Formal Proofs}
-\label{app:proofs}
-
-\subsection{Proof of Theorem~\ref{thm:shadow}}
-\begin{proof}
-\textbf{(1) Truncation Support Loss.} Any $K$-step discrete rollout produces a set $\hat{S}_K$ with $|\hat{S}_K| \le K$, leaving $\mathcal{U} = \mathcal{V} \setminus \hat{S}_K$ of size $|\mathcal{U}| \ge V - K$ tied at identical unvisited score. Any active item ranked beyond position $K$ is omitted from $\hat{S}_K$ (zero recall in $\hat{S}_K$), and any pair $(v, w) \in (\mathcal{V}_{\text{active}} \cap \mathcal{U}) \times (\mathcal{V}_{\text{bg}} \cap \mathcal{U})$ ties, contributing exactly $0.5$ to pairwise AUROC.
-
-\textbf{(2) Step-1 Shadowing Collapse.} At $t=0$, $\mathcal{V}_{\text{up}} \setminus Y_{0:-1} = \mathcal{V}_{\text{up}}$, so $z_0(v) = u(v) - \lambda r$ for every $v \in \mathcal{V}_{\text{down}}$ whereas $z_0(w) = u(w)$ for every $w \in \mathcal{V}_{\text{bg}}$. Under $\lambda r > \max_{v \in \mathcal{V}_{\text{down}}} u(v) - \min_{w \in \mathcal{V}_{\text{bg}}} u(w)$, we have $z_0(v) < z_0(w)$ for all $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$, yielding $\operatorname{AUROC}_{\text{Step-1}}(\mathcal{V}_{\text{down}} \text{ vs.\ } \mathcal{V}_{\text{bg}}) = 0$. Since at most the $r$ upstream drivers outrank $\mathcal{V}_{\text{bg}}$, overall active-vs-background AUROC over $\mathcal{V}_{\text{up}} \cup \mathcal{V}_{\text{down}}$ is at most $\frac{r}{r + q}$.
-
-\textbf{(3) Short-Step Post-Unmasking Recovery.} Because $\min_{u \in \mathcal{V}_{\text{up}}} u(u) > \max_{w \notin \mathcal{V}_{\text{up}}} u(w)$ and $w_{u \to u'} = 0$ on $\mathcal{V}_{\text{up}}$, greedy without-replacement unmasking emits all $r$ upstream drivers during steps $t = 0, \dots, r-1$. For every step $t \ge r$ (non-empty since $m > r$), the suppression term vanishes identically: $z_t(v \mid h_t) = u(v)$ for all unemitted items $v \in \mathcal{V} \setminus Y_{0:t-1}$, giving strictly positive mass on all $V - r$ unemitted items (and on all $V$ items in the full sum $O_m$). For any unemitted pair $v, w \notin Y_{0:m-1}$ with $u(v) > u(w)$, strict monotonicity of $\operatorname{softmax}$ gives $p_t(v \mid h_t) > p_t(w \mid h_t)$ at every $t \in \{r, \dots, m-1\}$, hence $\tilde{O}_{r:m}(v) > \tilde{O}_{r:m}(w)$ in $O(m)$ forward steps. For the full sum $O_m$ on any unemitted $(v, w) \in \mathcal{V}_{\text{down}} \times \mathcal{V}_{\text{bg}}$, writing $p_t(v \mid h_t) = e^{u(v)} / Z_t$ for $t \ge r$ and $p_t(v \mid h_t) \ge 0$ for $t < r$:
-\[
-O_m(v) - O_m(w) \ge \sum_{t=r}^{m-1} \gamma^t \frac{e^{u(v)} - e^{u(w)}}{Z_t} - \sum_{t=0}^{r-1} \gamma^t \frac{e^{u(w)}}{Z_t}
-= e^{u(w)}\!\left[\big(e^{u(v)-u(w)} - 1\big)\sum_{t=r}^{m-1} \frac{\gamma^t}{Z_t} - \sum_{t=0}^{r-1} \frac{\gamma^t}{Z_t}\right] > 0
-\]
-whenever $e^{u(v)-u(w)} - 1 > \big(\sum_{t=0}^{r-1} \gamma^t Z_t^{-1}\big) / \big(\sum_{t=r}^{m-1} \gamma^t Z_t^{-1}\big)$.
-\end{proof}
-
-\subsection{Proof of Proposition~\ref{prop:rb}}
-\begin{proof}
-Let $I_t = \mathbb{I}[y_t = (s, v)]$, $p_t = p_t(s, v \mid \mathcal{F}_{t-1}) = \mathbb{E}[I_t \mid \mathcal{F}_{t-1}]$, and $D_t = I_t - p_t$. By the tower property, $\mathbb{E}[D_t] = 0$, hence $\mathbb{E}[\hat{O}_m] = \mathbb{E}[\hat{I}_m]$. Writing $\hat{I}_m = \hat{O}_m + \sum_{t=0}^{m-1} \gamma^t D_t$, expanding variance gives:
-\[
-\operatorname{Var}(\hat{I}_m) - \operatorname{Var}(\hat{O}_m) = \operatorname{Var}\!\left(\sum_{t=0}^{m-1} \gamma^t D_t\right) + 2 \operatorname{Cov}\!\left(\sum_{t=0}^{m-1} \gamma^t D_t,\; \sum_{j=0}^{m-1} \gamma^j p_j\right).
-\]
-Because $\{D_t\}$ is a martingale difference sequence ($\mathbb{E}[D_t \mid \mathcal{F}_{t-1}] = 0$), $\operatorname{Cov}(D_t, D_j) = 0$ for $t \ne j$, so $\operatorname{Var}(\sum_t \gamma^t D_t) = \sum_{t=0}^{m-1} \gamma^{2t} \mathbb{E}[p_t(1-p_t)]$.
-For $j \le t$, $p_j$ is $\mathcal{F}_{t-1}$-measurable, so $\operatorname{Cov}(D_t, p_j) = \mathbb{E}[p_j \mathbb{E}[D_t \mid \mathcal{F}_{t-1}]] = 0$, leaving only $j > t$ and establishing Eq.~\eqref{eq:var_exact}.
-For any single step $t$, no $j > t$ terms exist, so $\operatorname{Var}(p_t) \le \operatorname{Var}(I_t)$ unconditionally.
-For the counterexample ($V{=}2$, uniform without replacement, $m{=}2, \gamma{=}1$): $\hat{I}_2(a) \equiv 1 \implies \operatorname{Var}(\hat{I}_2) = 0$, while $\hat{O}_2(a) \in \{0.5, 1.5\}$ with equal probability $\implies \operatorname{Var}(\hat{O}_2) = 0.25$, driven by $2\operatorname{Cov}(D_0, p_1) = -0.50$.
-Finally, for any $t < j$, conditioning on $\mathcal{F}_{t-1}$ and the binary outcome $I_t \in \{0, 1\}$ gives:
-\[
-\mathbb{E}[D_t p_j \mid \mathcal{F}_{t-1}] = p_t(1 - p_t)\Big(\mathbb{E}[p_j \mid \mathcal{F}_{t-1}, I_t{=}1] - \mathbb{E}[p_j \mid \mathcal{F}_{t-1}, I_t{=}0]\Big).
-\]
-Whenever $0 \le p_j \le c/V$ almost surely for all $j < m$, the bracketed difference has magnitude at most $c/V$, so $|\operatorname{Cov}(D_t, p_j)| \le \frac{c}{V}\mathbb{E}[p_t(1-p_t)]$. Since $\gamma \in (0, 1]$ implies $\gamma^{t+j} \le \gamma^{2t}$ for $j > t$,
-\[
-\left|2\sum_{0 \le t < j \le m-1} \gamma^{t+j}\operatorname{Cov}(D_t, p_j)\right|
-\le \frac{2c(m-1)}{V}\sum_{t=0}^{m-1} \gamma^{2t}\mathbb{E}[p_t(1 - p_t)],
-\]
-which is strictly smaller than $\sum_{t=0}^{m-1} \gamma^{2t}\mathbb{E}[p_t(1 - p_t)]$ whenever $2c(m-1) < V$ (and $\mathbb{E}[p_t(1-p_t)] > 0$), proving $\operatorname{Var}(\hat{O}_m) < \operatorname{Var}(\hat{I}_m)$.
-\end{proof}
-
-\subsection{Proof of Proposition~\ref{prop:bayes}}
-\begin{proof}
-Under a $\operatorname{Beta}(\varepsilon, \varepsilon)$ prior on $\theta_v \in (0,1)$ with pseudo-counts $(O_m^+(v), O_m^-(v))$, the conjugate posterior mean is $\hat{\theta}_v = \frac{O_m^+(v) + \varepsilon}{O_m^+(v) + O_m^-(v) + 2\varepsilon}$, whose log-odds is $\log \frac{\hat{\theta}_v}{1 - \hat{\theta}_v} = \log \frac{O_m^+(v) + \varepsilon}{O_m^-(v) + \varepsilon}$. Since $O_m^\pm(v) \ge 0$, $|\partial \hat{r}_m / \partial O_m^\pm| = (O_m^\pm + \varepsilon)^{-1} \le \varepsilon^{-1}$.
-\end{proof}
-
-\subsection{Proof of Proposition~\ref{prop:survival}}
-\begin{proof}
-For any step $t \in \{0, \dots, m-1\}$ and reachable non-EOS prefix $h_t = (y_0, \dots, y_{t-1}) \in \mathcal{V}^t$ (with $p_{\text{stop}}(h_j) < 1$ for $j < t$), the proposal probability under $q(y_j \mid h_j) = p_j(y_j \mid h_j)/(1 - p_{\text{stop}}(h_j))$ is $q(h_t) = \prod_{j=0}^{t-1} \frac{p_j(y_j \mid h_j)}{1 - p_{\text{stop}}(h_j)} = \frac{p(h_t)}{S_t(h_t)}$, where $p(h_t) = \Pr_p(Y_{0:t-1} = h_t, \tau_{\text{stop}} \ge t)$ is the true ASFM non-EOS prefix probability. Multiplying by $S_t(h_t)\,p_t(v \mid h_t)$ for $v \in \mathcal{V}$ cancels the denominator identically:
-\[
-\mathbb{E}_{H \sim q}\!\left[S_t(H_{0:t-1})\, p_t(v \mid H_{0:t-1})\right]
-= \sum_{h_t \in \mathcal{V}^t} \frac{p(h_t)}{S_t(h_t)} \cdot S_t(h_t)\, p_t(v \mid h_t)
-= \sum_{h_t \in \mathcal{V}^t} p(h_t)\, p_t(v \mid h_t)
-= \Pr_p(\tau_{\text{stop}} > t,\, y_t = v).
-\]
-Summing over $t = 0, \dots, m-1$ at $\gamma = 1$ yields $\mathbb{E}_{H \sim q}[O_m^{\mathrm{surv}}(v; H)] = \mathbb{E}_{Y \sim p}\!\left[\sum_{t=0}^{\min(m,\tau_{\text{stop}})-1} \mathbb{I}[y_t = v]\right]$.
-\end{proof}
-
-\section{Complete Hyperparameter Sensitivity Ablation (\texorpdfstring{$N{=}179$}{N=179}, All 4 Residual Splits)}
-\label{app:ablation}
-
-Table~\ref{tab:hyperparam} reports the full sensitivity sweep over discount $\gamma \in [0.50, 1.00]$ and Bayesian pseudocount $\varepsilon \in [10^{-12}, 10^{-2}]$ across all four residual-evaluated \textsc{CellGemma-E4B} splits ($N = 10 + 89 + 40 + 40 = 179$). Comparing the $\gamma{=}0.95$ row (\texttt{fp16}-archived step probabilities on Norman/Jurkat) against $\varepsilon{=}10^{-8}$ (exact \texttt{float32} accumulation) quantifies a $+0.0297$ Total-DEG AUROC gain on \texttt{norman/one\_gene\_seen} ($0.7750 \to 0.8047$) and $+0.0263$ on \texttt{nadig\_jurkat} ($0.8120 \to 0.8383$).
+\end{tabular}
+\end{table}
 
 \begin{table}[!ht]
 \centering
@@ -570,31 +530,132 @@ $\varepsilon = 10^{-2}$ & \textbf{0.7897} & 0.6729 & \textbf{0.1097} & 0.7893 & 
 \end{tabular}}
 \end{table}
 
-\section{Reproducibility, Metric Definitions, and Implementation Details}
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Empirical verification of Theorem~\ref{thm:shadow}(3)'s emitted-item discount trade-off} on synthetic Plackett-Luce ($V{=}20{,}000$, $m{=}64$). At high entropy ($\tau{=}1.50$), undiscounted $\gamma{=}1.00$ drops $-0.0393$ AUROC as emitted drivers are overtaken by unemitted background items, while $\gamma < 1$ prevents inversion.}
+\label{tab:gamma_tradeoff}
+\scriptsize
+\begin{tabular}{@{}l r r r r r@{}}
+\toprule
+\textbf{Temperature $\tau$} & Step-1 & $\gamma = 0.70$ & $\gamma = 0.85$ & $\gamma = 0.95$ & $\gamma = 1.00$ \\
+\midrule
+$\tau = 0.10$ (sharp) & 0.5012 & 0.9382 & 0.9382 & 0.9382 & 0.9382 \\
+$\tau = 0.20$ & 0.5278 & 0.9390 & 0.9390 & 0.9390 & 0.9390 \\
+$\tau = 0.80$ & 0.9385 & 0.9385 & 0.9385 & 0.9384 & 0.9316 \\
+$\tau = 1.50$ (high entropy) & 0.9383 & \textbf{0.9383} & \textbf{0.9383} & 0.9308 & 0.8990 (\textbf{$-0.0393$}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Complete Module 2 Ablations: Raw vs.\ +SN, Zero-Prior, Inner-CV \texorpdfstring{$\kappa$}{kappa}, and Small-Cohort PMI}
+\label{app:loao_full}
+
+Table~\ref{tab:loao_full} lists the complete 3-seed Module~2 LOAO breakdown (all six metrics, including \texttt{Raw} unscaled residuals, \texttt{No-FiLM} vs.\ \texttt{FiLM}, \texttt{no PMI}, and True Zero-Prior $\Delta_{\text{prior}} \equiv 0$ using the unlabeled control-std fallback $\sigma_{\text{ref}} = 0.15\,\operatorname{std}(c)$, giving $\kappa\sigma_{\text{ref}} = 0.0525\,\operatorname{std}(c)$).
+Table~\ref{tab:kappa_pmi} summarizes source-only inner-CV selection of $\kappa$ (zero target peeking) alongside the cohort-PMI impact across all five \textsc{CellGemma-E4B} splits, transparently showing why cohort-PMI must be disabled on small cohorts ($N < 30$, e.g., \texttt{norman/both\_genes\_unseen}).
+
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Complete Module 2 Ablations (3-seed mean, exact pre-projection \texttt{ScaleNorm}, $\min_v(b_v+\hat{\Delta}_{\text{res},v}) \ge -1.01\times 10^{-6}$)} including \texttt{Raw} cross-modality overshoot on Norman, True Zero-Prior ($\Delta_{\text{prior}} \equiv 0$, where Prior scores $P_\Delta{=}0, \text{AUC}{=}0.50, \text{PR}{=}0.0055$), and all $r^2@20, r^2@100$ metrics.}
+\label{tab:loao_full}
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}l l r r r r r r@{}}
+\toprule
+\textbf{Held-Out Assay} & \textbf{Method} & $P_\Delta$ & $r^2@20$ & $r^2@100$ & $\text{AUC}_{\text{tot}}$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ \\
+\midrule
+\textbf{Norman K562} & LOAO No-FiLM (Raw) / FiLM (Raw) & .4567 / .4464 & .5165 / .5130 & .5331 / .5268 & .8326 / .8264 & .6701 / .6751 & .1559 / .1582 \\
+($N{=}89$, CRISPRa) & LOAO No-FiLM (+SN) / FiLM (+SN) & .5651 / .5658 & .4887 / .4885 & .5554 / .5554 & .8705 / .8702 & .6688 / .6738 & .1554 / .1576 \\
+& LOAO No-FiLM / FiLM (+SN, \textit{no PMI}) & .5674 / .5684 & .4891 / .4909 & .5545 / .5575 & .8716 / .8720 & .6706 / .6723 & .1519 / .1565 \\
+& \textit{Zero-Prior ($\Delta_{\text{prior}}\equiv 0$): No-FiLM / FiLM (+SN)} & .1940 / .2189 & .3728 / .3922 & .3321 / .3559 & .6368 / .6527 & .6368 / .6527 & .1427 / .1492 \\
+\midrule
+\textbf{Nadig HepG2} & LOAO No-FiLM (Raw) / FiLM (Raw) & .6833 / .6822 & .7766 / .7847 & .7665 / .7685 & .9447 / .9435 & .8171 / .8106 & .2647 / .2669 \\
+($N{=}40$, CRISPRi) & LOAO No-FiLM (+SN) / FiLM (+SN) & .6710 / .6690 & .7503 / .7565 & .7408 / .7408 & .9348 / .9334 & .8170 / .8105 & .2640 / .2662 \\
+& LOAO No-FiLM / FiLM (+SN, \textit{no PMI}) & .6659 / .6687 & .7549 / .7651 & .7389 / .7448 & .9368 / .9389 & .7682 / .7738 & .2636 / .2644 \\
+& \textit{Zero-Prior ($\Delta_{\text{prior}}\equiv 0$): No-FiLM / FiLM (+SN)} & .3501 / .2914 & .5478 / .5033 & .4923 / .4362 & .7833 / .7464 & .7833 / .7464 & .2565 / .2439 \\
+\midrule
+\textbf{Nadig Jurkat} & LOAO No-FiLM (Raw) / FiLM (Raw) & .4960 / .4779 & .6118 / .6204 & .5989 / .5970 & .8661 / .8618 & .7269 / .7284 & .1735 / .1752 \\
+($N{=}40$, CRISPRi) & LOAO No-FiLM (+SN) / FiLM (+SN) & .4976 / .4993 & .5289 / .5340 & .5483 / .5497 & .8614 / .8633 & .7271 / .7283 & .1731 / .1744 \\
+& LOAO No-FiLM / FiLM (+SN, \textit{no PMI}) & .4949 / .4975 & .5260 / .5318 & .5429 / .5469 & .8634 / .8659 & .6956 / .6918 & .1650 / .1657 \\
+& \textit{Zero-Prior ($\Delta_{\text{prior}}\equiv 0$): No-FiLM / FiLM (+SN)} & .3380 / .3178 & .5634 / .5533 & .5010 / .4924 & .7847 / .7715 & .7847 / .7715 & .2261 / .2157 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Left: Source-only inner-CV selection of $\kappa$ ($P_\Delta$, zero target peeking). Right: Cohort-PMI impact at $m{=}32$ across all 5 splits}, documenting small-cohort PMI failure on \texttt{norman/both\_genes\_unseen} ($N{=}10$).}
+\label{tab:kappa_pmi}
+\scriptsize
+\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}l rrrrr@{}}
+\toprule
+\textbf{Held-Out Target} & $\kappa{=}0.15$ & $0.25$ & $0.35$ & $0.45$ & $0.55$ \\
+\midrule
+Norman (src inner-CV) & .5541 & .5685 & .5783 & .5840 & \textbf{.5859} \\
+Norman (target curve) & .5586 & .5641 & \textbf{.5658} & .5643 & .5601 \\
+HepG2 (src inner-CV) & .5112 & .5184 & \textbf{.5215} & .5208 & .5169 \\
+Jurkat (src inner-CV) & .5997 & .6105 & .6169 & \textbf{.6198} & .6198 \\
+\bottomrule
+\end{tabular}
+\hspace{1.4em}
+\begin{tabular}{@{}l r rr rr@{}}
+\toprule
+\textbf{Split} & $N$ & \textbf{Raw $\text{AUC}_{\text{tot}}$} & \textbf{PMI $\text{AUC}_{\text{tot}}$} & \textbf{Raw $\text{AUC}_{\text{res}}$} & \textbf{PMI $\text{AUC}_{\text{res}}$} \\
+\midrule
+\texttt{norman/both\_seen} & 36 & \textbf{.8641} & .7405 & --- & --- \\
+\texttt{norman/both\_unseen} & 10 & \textbf{.7891} & .5530 & \textbf{.6726} & .5459 \\
+\texttt{norman/one\_seen} & 89 & \textbf{.8048} & .6187 & \textbf{.6707} & .6648 \\
+\texttt{nadig\_hepg2} & 40 & \textbf{.8815} & .7334 & .7421 & \textbf{.8012} \\
+\texttt{nadig\_jurkat} & 40 & \textbf{.8383} & .6996 & .6767 & \textbf{.7292} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\FloatBarrier
+\section{Tier 4 Full Negative-Result Table and Reproducibility Details}
+\label{app:tta_full}
 \label{app:repro}
 
-\paragraph{Evaluation Metrics and Benchmark Prior Definition.}
-Under the standardized \textsc{CellGemma} evaluation protocol, every condition provides a control profile $c \in \mathbb{R}^G$ and a baseline prior shift $\Delta_{\text{prior}} \in \mathbb{R}^G$ (in \texttt{prior\_mode="cell"}, the benchmark's mean perturbation-shift prior computed over training-split perturbations of that cell line, which \textsc{CellGemma} receives inside its prompt; zero-shot LOAO means \emph{zero target-assay readout training labels} are used to fit Module~2, while all methods including \texttt{Prior Only} and \texttt{Official 2048t} share the identical benchmark-provided $\Delta_{\text{prior}}$).
-Given ground-truth $\Delta_{\text{true}} = \bar{x}_{\text{treated}} - \bar{x}_{\text{ctrl}}$, true residual $\Delta_{\text{res}} = \Delta_{\text{true}} - \Delta_{\text{prior}}$, predicted residual $\hat{\Delta}_{\text{res}}$, and total shift $\hat{\Delta} = \Delta_{\text{prior}} + \hat{\Delta}_{\text{res}}$:
-(i) $P_\Delta = \operatorname{Pearson}(\hat{\Delta}, \Delta_{\text{true}})$;
-(ii) $r^2@K = \operatorname{Pearson}(\hat{\Delta}_{\mathcal{I}_K}, \Delta_{\text{true}, \mathcal{I}_K})^2$ on the top-$K$ genes by $|\Delta_{\text{true}}|$ ($K \in \{20, 100\}$);
-(iii) $\text{AUC}_{\text{tot}}$ and $\text{AUC}_{\text{res}}$ are balanced directional AUROCs averaged over top-$100$ up- and down-regulated genes of $\Delta_{\text{true}}$ and $\Delta_{\text{res}}$;
-(iv) $\text{PR}_{\text{res}}$ is balanced directional AUPRC on top-$100$ up/down residual DEGs (random baseline $\approx 100/18{,}200 \approx 0.0055$).
+Table~\ref{tab:tta_full} reports the complete valid-anchor causal-LM TTA and output-side \textsc{Tent} entropy minimization audit across $N{=}20$ OOD conditions (\texttt{norman/both\_genes\_unseen} $N{=}10$, \texttt{nadig\_hepg2/unseen\_gene} $N{=}10$).
 
-\paragraph{Baselines and Zero-Shot Continuous Scaling.}
-\texttt{Official 2048t + MLP} decodes up to 2,048 tokens with official sampling ($T{=}0.7, \text{top-}k{=}64, \text{top-}p{=}0.95$) and reconstructs expression via the released \texttt{ExpressionDecoder} MLP.
-\texttt{Official + Dedup} removes repeated gene emissions keeping the first occurrence; \texttt{Official + SignClamp} clamps reconstructed residual signs to match emitted token signs.
-\texttt{Zero-Shot Occ ($m{=}32$, no MLP)} in Tables~\ref{tab:official_h2h}--\ref{tab:loao} maps the cohort-PMI-centered log-ratio $\hat{r}_{32}(v) - \bar{r}_{32}(v)$ directly to continuous residuals via $\hat{\Delta}_{\text{res}}^{\text{ZS}} = 0.30\,\operatorname{std}(\Delta_{\text{prior}}) \cdot (\hat{r}_{32} - \bar{r}_{32}) / \operatorname{std}(\hat{r}_{32} - \bar{r}_{32})$ with zero trained weights.
+\begin{table}[!ht]
+\centering
+\caption{\textbf{Complete Tier 4 Negative Result ($N{=}20$ OOD conditions, valid disjoint anchor idx 70: zero-shot $\text{AUC}_{\text{tot}}{=}0.9341, \text{AUC}_{\text{res}}{=}0.9214$).} Input-side \texttt{Source:} TTA yields zero OOD gain, while output-side \textsc{Tent} slashes predictive entropy by $86\text{--}97\%$ yet significantly degrades OOD perturbation accuracy ($^*p < 0.04$).}
+\label{tab:tta_full}
+\scriptsize
+\begin{tabular}{@{}l l r r r r r r r@{}}
+\toprule
+\textbf{OOD Split} & \textbf{Variant} & $\text{AUC}_{\text{tot}}$ & $\text{AUC}_{\text{res}}$ & $\text{PR}_{\text{res}}$ & $\Delta\text{AUC}_{\text{res}}$ & $p_{\text{two-sided}}$ & \textbf{Anchor $\Delta_{\text{res}}$} & \textbf{Obj.\ (CE / Ent.)} \\
+\midrule
+Norman OOD & Zero-Shot & 0.8058 & 0.6947 & 0.0951 & --- & --- & 0.0000 & --- \\
+($N{=}10$) & \texttt{Src-Attn-6} & 0.8058 & 0.6950 & 0.0946 & $+0.0004$ & 0.6250 & $-0.0000$ & $23.77 \to 23.76$ \\
+& \texttt{Src-Attn-12} & 0.8058 & 0.6950 & 0.0944 & $+0.0003$ & 0.1055 & $-0.0000$ & $23.77 \to 23.74$ \\
+& \texttt{Tent-Attn-6} & 0.8021 & 0.6865 & 0.0964 & $-0.0082$ & 0.1602 & $-0.0005$ & $4.42 \to 0.63$ nats \\
+& \texttt{Tent-Norm-6} & 0.8013 & 0.6819 & 0.0980 & $\mathbf{-0.0128^*}$ & \textbf{0.0371} & $-0.0023$ & $4.42 \to 0.33$ nats \\
+\midrule
+HepG2 OOD & Zero-Shot & 0.8817 & 0.6923 & 0.1564 & --- & --- & 0.0000 & --- \\
+($N{=}10$) & \texttt{Src-Attn-6} & 0.8819 & 0.6917 & 0.1563 & $-0.0006$ & 0.3750 & $-0.0000$ & $23.77 \to 23.76$ \\
+& \texttt{Src-Attn-12} & 0.8817 & 0.6914 & 0.1566 & $-0.0009$ & 0.0840 & $-0.0000$ & $23.77 \to 23.74$ \\
+& \texttt{Tent-Attn-6} & 0.8759 & 0.6804 & 0.1467 & $\mathbf{-0.0119^*}$ & \textbf{0.0273} & $-0.0006$ & $4.39 \to 0.20$ nats \\
+& \texttt{Tent-Norm-6} & 0.8954 & 0.6977 & 0.1707 & $+0.0054$ & 0.8457 & $-0.0036$ & $4.39 \to 0.13$ nats \\
+\bottomrule
+\end{tabular}
+\end{table}
 
-\paragraph{Module 2 Architecture and Training.}
-The universal readout uses LayerNorm(26) $\to$ Linear(26, 48) $\to$ FiLM1 $\to$ SiLU $\to$ residual Linear(48, 48) $\to$ FiLM2 $\to$ SiLU $\to$ Linear(48, 1) $\times$ Softplus(ScaleHead($\mathbf{c}_{\text{assay}}$)+0.5), trained with AdamW ($\text{lr}{=}3\times 10^{-3}$, weight decay $10^{-2}$, gradient clip $1.0$, 25 epochs $\times$ 6 balanced batches/epoch of 12 conditions, sampling top-128 $|\Delta_{\text{res}}|$ + 1,024 random genes/step). Loss: Smooth-L1 ($\beta{=}0.1$) + $\lambda_{\text{rank}} = 0.35 \times [(1 - \operatorname{Pearson}(\hat{\Delta}_{\text{res}}, \Delta_{\text{res}})) + 0.05 \cdot \frac{1}{2}(\mathrm{KL}_+ + \mathrm{KL}_-)]$ with bidirectional Plackett-Luce temperature $0.2$. The \texttt{In-Domain 4-Fold CV Oracle} uses the identical architecture and training protocol via 4-fold CV within the target assay.
+\paragraph{Evaluation Metrics and Prior Definition.}
+Under \textsc{CellGemma}'s \texttt{prior\_mode="cell"}, every condition provides a control profile $c \in \mathbb{R}^G$ and baseline mean-shift prior $\Delta_{\text{prior}} \in \mathbb{R}^G$ (computed from training-split perturbations of that cell line and passed inside \textsc{CellGemma}'s prompt; all methods including \texttt{Prior Only} and \texttt{Official} share the identical $\Delta_{\text{prior}}$, while zero-shot LOAO uses \emph{zero} target-assay readout training labels). Given $\Delta_{\text{true}} = \bar{x}_{\text{treated}} - \bar{x}_{\text{ctrl}}$, $\Delta_{\text{res}} = \Delta_{\text{true}} - \Delta_{\text{prior}}$, and $\hat{\Delta} = \Delta_{\text{prior}} + \hat{\Delta}_{\text{res}}$: (i) $P_\Delta = \operatorname{Pearson}(\hat{\Delta}, \Delta_{\text{true}})$; (ii) $r^2@K = \operatorname{Pearson}(\hat{\Delta}_{\mathcal{I}_K}, \Delta_{\text{true}, \mathcal{I}_K})^2$ on top-$K$ $|\Delta_{\text{true}}|$ genes; (iii) $\text{AUC}_{\text{tot}}, \text{AUC}_{\text{res}}$ are balanced directional AUROCs averaged over top-100 up- and down-regulated genes of $\Delta_{\text{true}}$ and $\Delta_{\text{res}}$; (iv) $\text{PR}_{\text{res}}$ is balanced directional AUPRC on top-100 up/down residual DEGs (random $\approx 100/18{,}200 \approx 0.0055$).
 
-\paragraph{Tier 1 Synthetic \& Tier 5 Prompts.}
-In Tier~1 ($V{=}20{,}000$, $K_{\text{true}}{=}500$ active items, 40 trials): Part~A draws power-law positive utilities $3.5\,k^{-0.28}$ ($k{=}1\dots 500$, plus $+1.5$ spike at $k{=}1$) over $\mathcal{N}(0, 0.35^2)$ background plus $\mathcal{N}(0, 0.25^2)$ estimation noise under Plackett-Luce softmax with temperature $\tau$ and \texttt{fp16} probability truncation; Part~B partitions $K_{\text{true}}{=}500$ into $r{=}10$ upstream drivers (scaled by $\text{dom} \times \operatorname{linspace}(1.5, 1.0, 10)$) and $q{=}490$ downstream genes (signal $\operatorname{linspace}(3.5, 1.0, 490)$ masked at step 0 to $0.15\times$ and progressively revealed as $(0.15 + 0.85(n_{\text{drivers}}/10)^{1.5}) \cdot u(v)$ over $\mathcal{N}(0, 1)$ noise in exact \texttt{float64}).
-In Tier~5A (\textsc{C2S-Scale-Gemma-2-2B}), prompts serialize the cell type and top-100 expressed genes and score all $G{=}561$ single-token space-prefixed gene symbols against ground-truth expression rank.
-In Tier~5B (\textsc{Qwen2.5-1.5B-Instruct}), zero-shot prompts list candidate single-token label IDs (28 GoEmotions labels, 100 EUR-LEX descriptors) and request a comma-separated ranked list; $p_{\text{stop}}$ sums newline, period, and EOS probabilities.
+\paragraph{Baselines, Module 2 Features, and Training.}
+\texttt{Official} decodes up to 2,048 tokens ($T{=}0.7, \text{top-}k{=}64, \text{top-}p{=}0.95$; or $T{=}0$ Greedy; or 256-token Matched-Compute) with the released \texttt{ExpressionDecoder} MLP; \texttt{+SignClamp} clamps reconstructed signs to match emitted token signs.
+\texttt{Zero-Shot Occ ($m{=}32$, no MLP)} maps PMI-centered $\hat{r}_{32} - \bar{r}_{32}$ to continuous residuals via $0.30\,\sigma_{\text{ref}} \cdot (\hat{r}_{32} - \bar{r}_{32})/\operatorname{std}(\hat{r}_{32} - \bar{r}_{32})$ before smooth non-negativity projection.
+Module~2's 26 features comprise, for $\gamma \in \{0.5, 0.9, 1.0\}$: $\log(O^+ + \varepsilon), \log(O^- + \varepsilon), O^+ - O^-, \hat{r}_m$, mean logit-diff, mean logit (18); step-0 logit-diff, tail mean logit-diff, and their contrast (3); and $c_v, c_v/\sigma_c, b_v, \Delta_{\text{prior},v}, \mathbb{I}[c_v>0]$ (5). Architecture: LayerNorm(26) $\to$ Linear(26,48) $\to$ [FiLM1] $\to$ SiLU $\to$ residual Linear(48,48) $\to$ [FiLM2] $\to$ SiLU $\to$ Linear(48,1) $\times$ Softplus(ScaleHead($\mathbf{c}_{\text{assay}}$)+0.5), trained with AdamW ($\text{lr}{=}3\times 10^{-3}$, wd $10^{-2}$, clip $1.0$, 25 epochs $\times$ 6 balanced batches of 12 conditions, sampling top-128 $|\Delta_{\text{res}}|$ + 1,024 random genes/step) under Smooth-L1 ($\beta{=}0.1$) + $0.35[(1 - \operatorname{Pearson}(\hat{\Delta}_{\text{res}}, \Delta_{\text{res}})) + 0.05 \cdot \frac{1}{2}(\mathrm{KL}_+ + \mathrm{KL}_-)]$ ($\tau_{\text{PL}}{=}0.2$).
 
-\paragraph{Exact Unquantized Execution on 15\,GB GPUs.}
-To run unquantized \texttt{bfloat16} \textsc{CellGemma-E4B} (8B total parameters; 5.65\,GB Per-Layer Embedding table) on 15\,GB T4 GPUs without quantization error, we keep \texttt{embed\_\allowbreak tokens\_\allowbreak per\_\allowbreak layer.weight} in host RAM and transfer only active token slices per step (peak VRAM $9.4\text{--}15.4$\,GB), paired with 1,024-token chunked prefill (\texttt{logits\_to\_keep=1}). On Gemma~4's sliding-window cache, we invoke \texttt{activate\_past\_recording()} after prefill and verified bit-exact KV-rollback equivalence (\texttt{max\_abs\_diff = 0.00000000}).
+\paragraph{Tier 1 Synthetic, Tier 5 Prompts, and Unquantized GPU Execution.}
+Tier~1 ($V{=}20{,}000, K_{\text{true}}{=}500$, 40 trials): Part~A uses power-law utilities $3.5\,k^{-0.28}$ (+1.5 spike at $k{=}1$) over $\mathcal{N}(0, 0.35^2)$ + $\mathcal{N}(0, 0.25^2)$ noise with \texttt{fp16} probabilities; Part~B partitions $r{=}10$ drivers ($\text{dom}\times\operatorname{linspace}(1.5,1.0,10)$) and $q{=}490$ targets revealed as $(0.15+0.85(n_{\text{em}}/10)^{1.5})u(v)$ in \texttt{float64}.
+Tier~5A (\textsc{C2S-Scale}): serializes cell type + top-100 expressed genes and scores $G{=}561$ single-token space-prefixed gene symbols across $N{=}100$ K562+HepG2 cells.
+Tier~5B (\textsc{Qwen2.5-3B-Instruct}): chat-template prompt ending in \texttt{Codes:} (no trailing space), using uniform 1-char space-prefixed codes (\texttt{' A'}, \dots) separated by \texttt{','} so every step $t \ge 0$ reads identical aligned tokens; $p_{\text{stop}}$ sums EOS, newline, and period logits over $\mathcal{V} \cup \{\text{EOS}\}$.
+Exact unquantized \texttt{bfloat16} \textsc{CellGemma-E4B} runs on 15\,GB T4 GPUs by keeping the 5.65\,GB Per-Layer Embedding table in host RAM, streaming active token slices per step with 1,024-token chunked prefill and \texttt{activate\_past\_recording()} KV rollback (verified bit-exact: \texttt{max\_abs\_diff = 0.00000000}).
 
 \end{document}

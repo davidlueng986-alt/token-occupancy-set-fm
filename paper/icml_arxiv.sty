@@ -20,9 +20,15 @@
 \renewcommand{\topfraction}{0.92}
 \renewcommand{\bottomfraction}{0.85}
 \renewcommand{\textfraction}{0.06}
-\renewcommand{\floatpagefraction}{0.80}
+\renewcommand{\floatpagefraction}{0.82}
+\renewcommand{\dbltopfraction}{0.92}
+\renewcommand{\dblfloatpagefraction}{0.82}
 \setcounter{topnumber}{4}
+\setcounter{dbltopnumber}{3}
 \setcounter{totalnumber}{6}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\intextsep}{7pt plus 2pt minus 2pt}
 
 \pagestyle{fancy}
 \fancyhf{}
@@ -49,15 +55,16 @@
 \titlespacing*{\subsection}{0pt}{7pt plus 1pt minus 1pt}{3pt plus 1pt minus 1pt}
 \titlespacing*{\paragraph}{0pt}{4pt plus 1pt minus 1pt}{6pt}
 
+\renewcommand{\arraystretch}{0.95}
 \newcommand{\icmltitle}[1]{%
   \twocolumn[{%
     \begin{center}
-      \rule{\textwidth}{1.5pt}\\[0.55em]
+      \rule{\textwidth}{1.5pt}\\[0.38em]
       {\Large\bfseries #1\par}
-      \vspace{0.55em}
-      \rule{\textwidth}{0.75pt}\\[0.75em]
-      {\normalsize\bfseries Anonymous Authors}\\[0.2em]
-      {\small Anonymous Institution \quad\textbar\quad \texttt{anonymous@example.com}}\\[0.7em]
+      \vspace{0.38em}
+      \rule{\textwidth}{0.75pt}\\[0.5em]
+      {\normalsize\bfseries Anonymous Authors}\\[0.15em]
+      {\small Anonymous Institution \quad\textbar\quad \texttt{anonymous@example.com}}\\[0.45em]
     \end{center}
   }]%
 }

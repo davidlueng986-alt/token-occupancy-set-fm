@@ -6,6 +6,7 @@ from .occupancy import (
     compute_dual_branch_scores,
     compute_survival_weighted_occupancy,
     extract_dual_branch_occupancy,
+    extract_importance_sampled_survival_occupancy,
     extract_unsigned_occupancy,
 )
 from .film_readout import (
@@ -23,6 +24,7 @@ __all__ = [
     "compute_dual_branch_scores",
     "compute_survival_weighted_occupancy",
     "extract_dual_branch_occupancy",
+    "extract_importance_sampled_survival_occupancy",
     "extract_unsigned_occupancy",
     "ControlSetFiLMReadout",
     "build_occupancy_features",

@@ -1,7 +1,11 @@
-.PHONY: figures paper arxiv zenodo clean
+.PHONY: figures paper verify arxiv zenodo clean
 
 figures:
 	python3 experiments/generate_figures.py
+
+verify:
+	PYTHONPATH=src python3 -c "import tests.test_token_occupancy as t; [getattr(t, f)() for f in sorted(dir(t)) if f.startswith('test_')]; print('Unit tests passed!')"
+	python3 experiments/verify_paper_numbers.py
 
 paper: figures
 	cd paper && pdflatex -interaction=nonstopmode main.tex && bibtex main && pdflatex -interaction=nonstopmode main.tex && pdflatex -interaction=nonstopmode main.tex
