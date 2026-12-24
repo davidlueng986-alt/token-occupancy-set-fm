@@ -3,7 +3,13 @@
 
 \begin{document}
 
-\icmltitle{Beyond Rank-1 and Truncation: Short-Step Token-Occupancy De-Quantization and Cross-Domain Calibration for Autoregressive Set Foundation Models}
+\icmltitleteaser{Beyond Rank-1 and Truncation: Short-Step Token-Occupancy De-Quantization and Cross-Domain Calibration for Autoregressive Set Foundation Models}{%
+  \centering
+  \includegraphics[width=0.81\textwidth]{../figures/fig1_method_and_failure_modes.pdf}
+  \vspace{-0.4em}
+  \captionof{figure}{\textbf{The ASFM decoding bottleneck and our architecture-agnostic two-module framework.} Top: three structural failures---Step-1 Rank-Shadowing, finite-horizon truncation with wrong-sign drift (persisting under Greedy $T{=}0$ and Multi-Draw $M{=}4$), and per-assay decoder lock-in. Bottom: \textbf{Module~1} de-quantizes a frozen ASFM via exact \texttt{float32} probabilities over $m \le 32$ KV-cropped steps; \textbf{Module~2} calibrates residuals zero-shot via pre-projection \texttt{ScaleNorm} and optional unlabeled Control-Set FiLM.}
+  \label{fig:overview}
+}
 
 \begin{abstract}
 Foundation models increasingly predict high-cardinality sets by serializing items into ordered token sequences---a paradigm we unify as \textbf{Autoregressive Set Foundation Models (ASFMs)}, spanning single-cell models (\textsc{CellGemma}, \textsc{C2S-Scale}) and multi-label LLMs (\textsc{Qwen2.5}).
@@ -19,13 +25,6 @@ Module~1 transfers zero-shot to \textsc{C2S-Scale} ($N{=}100$, $100/100$ wins, $
 
 \section{Introduction}
 \label{sec:intro}
-
-\begin{figure*}[t]
-    \centering
-    \includegraphics[width=0.84\textwidth]{../figures/fig1_method_and_failure_modes.pdf}
-    \caption{\textbf{The ASFM decoding bottleneck and our architecture-agnostic two-module framework.} Top: three structural failures---Step-1 Rank-Shadowing, finite-horizon truncation with wrong-sign drift (persisting under Greedy $T{=}0$ and Multi-Draw $M{=}4$), and per-assay decoder lock-in. Bottom: \textbf{Module~1} de-quantizes a frozen ASFM via exact \texttt{float32} probabilities over $m \le 32$ KV-cropped steps; \textbf{Module~2} calibrates residuals zero-shot via pre-projection \texttt{ScaleNorm} and optional unlabeled Control-Set FiLM.}
-    \label{fig:overview}
-\end{figure*}
 
 Serializing high-cardinality sets into ordered token sequences has rapidly become a dominant recipe for generative foundation models.
 We refer to this family as \textbf{Autoregressive Set Foundation Models (ASFMs)}, spanning single-cell perturbation models such as \textsc{CellGemma} \citep{cellgemma2026} (encoding gene-expression residuals as signed rank-ordered lists \texttt{+GENE1 -GENE2 \dots} over $V \approx 20{,}000$ genes), unsigned cell-sentence models such as \textsc{C2S-Scale} \citep{rizvi2025c2s}, and instruction-tuned LLMs solving extreme multi-label text classification (XMLC) such as \textsc{Qwen2.5} \citep{qwen2025qwen25}.
